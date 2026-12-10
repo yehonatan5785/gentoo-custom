@@ -1,0 +1,1624 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 58266d1c0..3e51e3548 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -60,6 +60,7 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED COMPONENTS
+     Widgets
+     Gui
+     DBus
++    Svg
+ )
+ 
+ if (Qt6Gui_VERSION VERSION_GREATER_EQUAL "6.10.0")
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 319c5512b..e65fffcf3 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -232,6 +232,7 @@ target_link_libraries(
+     KF6::NewStuffWidgets    # KNSWidgets::Button
+     KF6::Parts
+     KF6::WindowSystem
++    Qt6::Svg
+     KF6::WidgetsAddons
+     KF6::Codecs
+     KF6::KCMUtils
+@@ -301,6 +302,10 @@ target_sources(dolphinstatic PRIVATE
+     dolphinrecenttabsmenu.cpp
+     dolphintabpage.cpp
+     dolphintabwidget.cpp
++    dolphincaptionbutton.cpp
++    dolphintitlebar.cpp
++    dolphinframelesswindowcontroller.cpp
++    dolphinroundedcornermask.cpp
+     dolphinurlnavigator.cpp
+     dolphinurlnavigatorscontroller.cpp
+     trash/dolphintrash.cpp
+diff --git a/src/dolphincaptionbutton.cpp b/src/dolphincaptionbutton.cpp
+new file mode 100644
+index 000000000..d8fb621ab
+--- /dev/null
++++ b/src/dolphincaptionbutton.cpp
+@@ -0,0 +1,182 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "dolphincaptionbutton.h"
++
++#include "dolphinframelessconstants.h"
++
++#include <QApplication>
++#include <QPainter>
++#include <QPainterPath>
++#include <QPalette>
++#include <QStandardPaths>
++#include <QSvgRenderer>
++
++namespace
++{
++// These are Sean's own Aurorae caption-button themes (installed in
++// ~/.local/share/aurorae/themes/), reused here so a frameless Dolphin window's
++// buttons are pixel-identical to every other window's. If they are not present
++// (e.g. on a different machine), DolphinCaptionButton falls back to icon-theme icons.
++QString themeDirectoryName(bool dark)
++{
++    return dark ? QStringLiteral("FrostDarkLeft") : QStringLiteral("FrostLightLeft");
++}
++
++QString svgFileName(DolphinCaptionButton::Kind kind, bool maximized)
++{
++    switch (kind) {
++    case DolphinCaptionButton::Kind::Close:
++        return QStringLiteral("close");
++    case DolphinCaptionButton::Kind::Minimize:
++        return QStringLiteral("minimize");
++    case DolphinCaptionButton::Kind::MaximizeRestore:
++        return maximized ? QStringLiteral("restore") : QStringLiteral("maximize");
++    }
++    return QString();
++}
++
++QString fallbackIconName(DolphinCaptionButton::Kind kind, bool maximized)
++{
++    switch (kind) {
++    case DolphinCaptionButton::Kind::Close:
++        return QStringLiteral("window-close");
++    case DolphinCaptionButton::Kind::Minimize:
++        return QStringLiteral("window-minimize");
++    case DolphinCaptionButton::Kind::MaximizeRestore:
++        return maximized ? QStringLiteral("window-restore") : QStringLiteral("window-maximize");
++    }
++    return QString();
++}
++
++bool isDarkPalette()
++{
++    return qGray(QApplication::palette().color(QPalette::Window).rgb()) < 128;
++}
++
++// Same circle-subtraction geometry as DolphinRoundedCornerMask's top-left
++// corner (kept in sync manually: both use DolphinFrameless::CornerRadius),
++// but applied directly in this button's own paint. A separate overlay widget
++// could not reliably win the stacking order against this button's own output
++// here (confirmed empirically: painting the overlay a solid diagnostic colour
++// did not cover this corner, while doing the same in this button's paintEvent
++// did) - because it paints last in this region, the cut has to happen here.
++QPainterPath topLeftCornerCut(int radius)
++{
++    QPainterPath box;
++    box.addRect(QRectF(0, 0, radius, radius));
++    QPainterPath circle;
++    circle.addEllipse(QRectF(0, 0, 2 * radius, 2 * radius));
++    return box.subtracted(circle);
++}
++}
++
++DolphinCaptionButton::DolphinCaptionButton(Kind kind, QWidget *parent)
++    : QAbstractButton(parent)
++    , m_kind(kind)
++{
++    setCursor(Qt::ArrowCursor);
++    setFocusPolicy(Qt::NoFocus);
++    // Without these, this widget's own paint surface may not carry an alpha
++    // channel at all, making the corner cut in paintEvent() a no-op instead of
++    // an actual hole (same attributes DolphinRoundedCornerMask already needed
++    // for the same reason).
++    setAttribute(Qt::WA_TranslucentBackground);
++    setAttribute(Qt::WA_NoSystemBackground);
++    // Pinned explicitly rather than relying on the layout's trailing stretch to
++    // absorb all extra space: under some layout/DPI conditions the button was
++    // stretched wider than 46x32, which non-uniformly scales the SVG render and
++    // visibly distorts the rounded hover-highlight corner.
++    setFixedSize(sizeHint());
++    reloadRenderer();
++}
++
++DolphinCaptionButton::~DolphinCaptionButton() = default;
++
++QSize DolphinCaptionButton::sizeHint() const
++{
++    // Matches the Aurorae theme's own 46x32 caption button aspect ratio.
++    return QSize(46, 32);
++}
++
++void DolphinCaptionButton::setMaximized(bool maximized)
++{
++    if (m_maximized == maximized) {
++        return;
++    }
++    m_maximized = maximized;
++    if (m_kind == Kind::MaximizeRestore) {
++        reloadRenderer();
++    }
++}
++
++void DolphinCaptionButton::setWindowActive(bool active)
++{
++    if (m_windowActive == active) {
++        return;
++    }
++    m_windowActive = active;
++    update();
++}
++
++void DolphinCaptionButton::reloadRenderer()
++{
++    const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                  QStringLiteral("aurorae/themes/%1/%2.svg").arg(themeDirectoryName(isDarkPalette()), svgFileName(m_kind, m_maximized)));
++    if (!path.isEmpty()) {
++        auto renderer = std::make_unique<QSvgRenderer>(path);
++        if (renderer->isValid()) {
++            m_renderer = std::move(renderer);
++            update();
++            return;
++        }
++    }
++    m_renderer.reset();
++    m_fallbackIcon = QIcon::fromTheme(fallbackIconName(m_kind, m_maximized));
++    update();
++}
++
++QString DolphinCaptionButton::svgElementId() const
++{
++    const QString state = isDown() ? QStringLiteral("pressed") : (underMouse() ? QStringLiteral("hover") : QStringLiteral("active"));
++    if (m_windowActive) {
++        return state + QStringLiteral("-center");
++    }
++    // The Aurorae element naming for the inactive-window case only has its own
++    // "inactive-center" element for the plain state; hover/press still recolor.
++    return (state == QStringLiteral("active")) ? QStringLiteral("inactive-center") : state + QStringLiteral("-inactive-center");
++}
++
++void DolphinCaptionButton::paintEvent(QPaintEvent *event)
++{
++    Q_UNUSED(event)
++    QPainter painter(this);
++    painter.setRenderHint(QPainter::Antialiasing);
++
++    bool rendered = false;
++    if (m_renderer) {
++        const QString elementId = svgElementId();
++        if (m_renderer->elementExists(elementId)) {
++            m_renderer->render(&painter, elementId, rect());
++            rendered = true;
++        }
++    }
++    if (!rendered) {
++        // Fallback: a plain icon-theme icon, with a simple hover/press background.
++        if (underMouse() || isDown()) {
++            painter.fillRect(rect(), palette().color(isDown() ? QPalette::Mid : QPalette::Midlight));
++        }
++        m_fallbackIcon.paint(&painter, rect().adjusted(width() / 4, height() / 4, -width() / 4, -height() / 4));
++    }
++
++    if (m_kind == Kind::Close) {
++        // Not antialiased, to match the binary (no partial-alpha) nature of the
++        // QRegion given to KWindowEffects::enableBlurBehind() for this same
++        // corner - see dolphinroundedcornermask.cpp for why that matters.
++        painter.setRenderHint(QPainter::Antialiasing, false);
++        painter.setCompositionMode(QPainter::CompositionMode_Source);
++        painter.fillPath(topLeftCornerCut(DolphinFrameless::CornerRadius), Qt::transparent);
++    }
++}
+diff --git a/src/dolphincaptionbutton.h b/src/dolphincaptionbutton.h
+new file mode 100644
+index 000000000..dd8c7892a
+--- /dev/null
++++ b/src/dolphincaptionbutton.h
+@@ -0,0 +1,58 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef DOLPHIN_CAPTION_BUTTON_H
++#define DOLPHIN_CAPTION_BUTTON_H
++
++#include <QAbstractButton>
++#include <QIcon>
++
++#include <memory>
++
++class QSvgRenderer;
++
++/**
++ * A window caption button (close/minimize/maximize) that renders using the same
++ * Aurorae SVG theme used for KWin's own window decoration, so a frameless Dolphin
++ * window's buttons look identical to every other window's. Falls back to a
++ * plain icon-theme icon if the Aurorae theme files cannot be found.
++ */
++class DolphinCaptionButton : public QAbstractButton
++{
++    Q_OBJECT
++
++public:
++    enum class Kind {
++        Close,
++        Minimize,
++        MaximizeRestore,
++    };
++
++    explicit DolphinCaptionButton(Kind kind, QWidget *parent = nullptr);
++    ~DolphinCaptionButton() override;
++
++    QSize sizeHint() const override;
++
++    /** Whether the top-level window containing this button is maximized (affects icon for MaximizeRestore). */
++    void setMaximized(bool maximized);
++
++    /** Whether the top-level window containing this button is the active (focused) window. */
++    void setWindowActive(bool active);
++
++protected:
++    void paintEvent(QPaintEvent *event) override;
++
++private:
++    QString svgElementId() const;
++    void reloadRenderer();
++
++    Kind m_kind;
++    bool m_maximized = false;
++    bool m_windowActive = true;
++    std::unique_ptr<QSvgRenderer> m_renderer;
++    QIcon m_fallbackIcon;
++};
++
++#endif
+diff --git a/src/dolphinframelessconstants.h b/src/dolphinframelessconstants.h
+new file mode 100644
+index 000000000..a58cca70f
+--- /dev/null
++++ b/src/dolphinframelessconstants.h
+@@ -0,0 +1,22 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef DOLPHIN_FRAMELESS_CONSTANTS_H
++#define DOLPHIN_FRAMELESS_CONSTANTS_H
++
++namespace DolphinFrameless
++{
++// Width of the invisible border band, in logical pixels, used to detect an
++// edge/corner resize gesture on an otherwise frameless (TabsInTitleBar) window.
++// Shared between DolphinTitleBar (top edge) and DolphinFramelessWindowController
++// (left/right/bottom edges and corners) so the two always agree on the hit zone.
++constexpr int ResizeMargin = 6;
++
++// Corner radius used both for the window's rounded-corner mask and for the
++// close button's hover highlight, to match the Aurorae decoration's own radius.
++constexpr int CornerRadius = 8;
++}
++
++#endif
+diff --git a/src/dolphinframelesswindowcontroller.cpp b/src/dolphinframelesswindowcontroller.cpp
+new file mode 100644
+index 000000000..5770a5e19
+--- /dev/null
++++ b/src/dolphinframelesswindowcontroller.cpp
+@@ -0,0 +1,337 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "dolphinframelesswindowcontroller.h"
++
++#include "dolphinframelessconstants.h"
++#include "dolphinroundedcornermask.h"
++#include "dolphintitlebar.h"
++
++#include <KWindowEffects>
++#include <KWindowShadow>
++#include <KWindowShadowTile>
++
++#include <QApplication>
++#include <QEvent>
++#include <QMouseEvent>
++#include <QPainter>
++#include <QPainterPath>
++#include <QTimer>
++#include <QWidget>
++#include <QWindow>
++
++using DolphinFrameless::CornerRadius;
++using DolphinFrameless::ResizeMargin;
++
++namespace
++{
++// Deliberately does not consider the top edge: DolphinTitleBar handles that
++// itself, since it is the only widget occupying that strip of the window.
++Qt::Edges edgesForPos(const QPoint &pos, const QSize &size)
++{
++    Qt::Edges edges;
++    if (pos.x() <= ResizeMargin) {
++        edges |= Qt::LeftEdge;
++    } else if (pos.x() >= size.width() - ResizeMargin) {
++        edges |= Qt::RightEdge;
++    }
++    if (pos.y() >= size.height() - ResizeMargin) {
++        edges |= Qt::BottomEdge;
++    }
++    return edges;
++}
++
++Qt::CursorShape cursorForEdges(Qt::Edges edges)
++{
++    if (edges & Qt::LeftEdge && edges & Qt::BottomEdge) {
++        return Qt::SizeBDiagCursor;
++    }
++    if (edges & Qt::RightEdge && edges & Qt::BottomEdge) {
++        return Qt::SizeFDiagCursor;
++    }
++    if (edges & Qt::LeftEdge || edges & Qt::RightEdge) {
++        return Qt::SizeHorCursor;
++    }
++    if (edges & Qt::BottomEdge) {
++        return Qt::SizeVerCursor;
++    }
++    return Qt::ArrowCursor;
++}
++
++// Only used as a hint for which part of the window KWin's blur-behind effect
++// should cover (see enableBlurBehind below), not for actual pixel clipping -
++// QWidget::setMask() was already found not to affect rendering on this setup.
++// Built from DolphinRoundedCornerMask::excludedCornersPath() - the exact same
++// per-corner geometry the overlay widget paints as transparent - rather than a
++// second, independent approximation of "a rounded rect", since those two
++// previously disagreeing by a sliver at each corner was the cause of a visible
++// artifact there (the blurred region and the transparent cutout didn't align).
++QRegion roundedRegion(const QRect &rect, int radius)
++{
++    QPainterPath full;
++    full.addRect(rect);
++    const QPainterPath excluded = DolphinRoundedCornerMask::excludedCornersPath(rect.size(), radius);
++    const QPainterPath kept = full.subtracted(excluded);
++    return QRegion(kept.toFillPolygon().toPolygon());
++}
++
++// See the standalone titlebar-test prototype for how this direction was derived
++// and verified: the near-window edge/corner of each tile must be the opaque end,
++// or the shadow looks like a flat grey rectangle with a hard outer edge.
++void addFalloffStops(QGradient &grad, const QColor &shadowColor)
++{
++    grad.setColorAt(0.0, Qt::transparent);
++    grad.setColorAt(0.35, QColor(shadowColor.red(), shadowColor.green(), shadowColor.blue(), int(shadowColor.alpha() * 0.25)));
++    grad.setColorAt(0.7, QColor(shadowColor.red(), shadowColor.green(), shadowColor.blue(), int(shadowColor.alpha() * 0.6)));
++    grad.setColorAt(1.0, shadowColor);
++}
++
++QImage makeEdgeShadowTile(const QSize &size, Qt::Edge nearEdge)
++{
++    QImage img(size, QImage::Format_ARGB32_Premultiplied);
++    img.fill(Qt::transparent);
++    QPainter p(&img);
++    p.setRenderHint(QPainter::Antialiasing);
++    const QColor shadowColor(0, 0, 0, 120);
++
++    QPointF farPoint, nearPoint;
++    switch (nearEdge) {
++    case Qt::BottomEdge: // top tile: window is below
++        farPoint = QPointF(0, 0);
++        nearPoint = QPointF(0, size.height());
++        break;
++    case Qt::TopEdge: // bottom tile: window is above
++        farPoint = QPointF(0, size.height());
++        nearPoint = QPointF(0, 0);
++        break;
++    case Qt::RightEdge: // left tile: window is to the right
++        farPoint = QPointF(0, 0);
++        nearPoint = QPointF(size.width(), 0);
++        break;
++    case Qt::LeftEdge: // right tile: window is to the left
++    default:
++        farPoint = QPointF(size.width(), 0);
++        nearPoint = QPointF(0, 0);
++        break;
++    }
++    QLinearGradient grad(farPoint, nearPoint);
++    addFalloffStops(grad, shadowColor);
++    p.fillRect(img.rect(), grad);
++    return img;
++}
++
++QImage makeCornerShadowTile(const QSize &size, Qt::Edges corner)
++{
++    QImage img(size, QImage::Format_ARGB32_Premultiplied);
++    img.fill(Qt::transparent);
++    QPainter p(&img);
++    p.setRenderHint(QPainter::Antialiasing);
++    const QColor shadowColor(0, 0, 0, 120);
++
++    QPointF nearCorner;
++    if (corner & Qt::LeftEdge && corner & Qt::TopEdge) {
++        nearCorner = QPointF(size.width(), size.height());
++    } else if (corner & Qt::RightEdge && corner & Qt::TopEdge) {
++        nearCorner = QPointF(0, size.height());
++    } else if (corner & Qt::LeftEdge && corner & Qt::BottomEdge) {
++        nearCorner = QPointF(size.width(), 0);
++    } else {
++        nearCorner = QPointF(0, 0);
++    }
++    QRadialGradient grad(nearCorner, size.width());
++    grad.setColorAt(0.0, shadowColor);
++    grad.setColorAt(0.3, QColor(shadowColor.red(), shadowColor.green(), shadowColor.blue(), int(shadowColor.alpha() * 0.6)));
++    grad.setColorAt(0.65, QColor(shadowColor.red(), shadowColor.green(), shadowColor.blue(), int(shadowColor.alpha() * 0.25)));
++    grad.setColorAt(1.0, Qt::transparent);
++    p.fillRect(img.rect(), grad);
++    return img;
++}
++
++KWindowShadowTile::Ptr tileFromImage(const QImage &image)
++{
++    auto tile = KWindowShadowTile::Ptr::create();
++    tile->setImage(image);
++    return tile;
++}
++}
++
++DolphinFramelessWindowController::DolphinFramelessWindowController(QWidget *window, DolphinTitleBar *titleBar)
++    : QObject(window)
++    , m_window(window)
++    , m_titleBar(titleBar)
++{
++    window->setWindowFlags(window->windowFlags() | Qt::FramelessWindowHint);
++    window->setAttribute(Qt::WA_TranslucentBackground);
++    window->setMouseTracking(true);
++
++    // Mouse events for edge-resize may land on any child widget (dock splitters,
++    // the status bar, the view itself); an application-wide filter is the only
++    // reliable way to intercept them before those widgets consume the event.
++    // It also sees Show/Resize/WindowStateChange/ActivationChange on m_window itself.
++    qApp->installEventFilter(this);
++
++    // Recomputing the rounded-corner mask on every single Resize event (which
++    // fire continuously during an interactive drag-resize) raced with painting
++    // and produced a visible ghosting/double-paint artifact; settle first.
++    m_maskUpdateTimer = new QTimer(this);
++    m_maskUpdateTimer->setSingleShot(true);
++    m_maskUpdateTimer->setInterval(80);
++    connect(m_maskUpdateTimer, &QTimer::timeout, this, &DolphinFramelessWindowController::updateMask);
++}
++
++DolphinFramelessWindowController::~DolphinFramelessWindowController()
++{
++    if (m_shadow) {
++        m_shadow->destroy();
++    }
++    if (m_window && m_window->windowHandle()) {
++        KWindowEffects::enableBlurBehind(m_window->windowHandle(), false);
++    }
++}
++
++void DolphinFramelessWindowController::scheduleMaskUpdate()
++{
++    m_maskUpdateTimer->start();
++}
++
++void DolphinFramelessWindowController::setupEffectsOnceShown()
++{
++    if (!m_window->windowHandle()) {
++        // QEvent::Show can fire before the native (Wayland) surface is fully
++        // realized; retry shortly rather than silently giving up forever.
++        QTimer::singleShot(50, this, &DolphinFramelessWindowController::setupEffectsOnceShown);
++        return;
++    }
++
++    // Blur-behind has been observed to not "stick" from some startup races, and
++    // re-enabling an already-enabled region is harmless, so this part runs on
++    // every Show rather than being gated by m_effectsSetUp below.
++    // An explicit region (rather than the default "blur the whole rectangle")
++    // is passed so the blurred area and the rounded-corner cutout agree on
++    // exactly the same shape; otherwise a sliver at each corner where the two
++    // disagree shows the raw, unblurred desktop instead of the blurred one.
++    // Diagnostic with blur disabled entirely ruled out KWin's blur compositing
++    // as the cause: the corner sliver persisted even with blur fully off.
++    KWindowEffects::enableBlurBehind(m_window->windowHandle(), true, roundedRegion(m_window->rect(), CornerRadius));
++
++    if (m_effectsSetUp) {
++        return;
++    }
++    m_effectsSetUp = true;
++
++    // Custom KWin shadow disabled: its tiles caused transparent corner wedges.
++
++    // QWidget::setMask() was tried first but, on this Wayland/KWin setup, only
++    // affects input hit-testing, not the actual rendered pixels (confirmed with
++    // a deliberately oversized test radius that produced zero visible rounding).
++    // Painting the excluded corner pixels as genuinely transparent instead,
++    // since the window already has Qt::WA_TranslucentBackground, does work.
++    m_cornerMask = new DolphinRoundedCornerMask(m_window);
++    m_cornerMask->setRadius(CornerRadius);
++    m_cornerMask->show();
++    m_cornerMask->raise();
++
++    updateMask();
++
++    // A single raise() at startup is not enough on the real (much busier than
++    // the isolated prototype) Dolphin window: dock widgets, panels and other
++    // children can get raised above it later, silently re-covering the
++    // transparent corner cutouts with their own opaque painting. Periodically
++    // reasserting top z-order is a cheap, simple way to recover from that.
++    m_cornerMaskRaiseTimer = new QTimer(this);
++    m_cornerMaskRaiseTimer->setInterval(1000);
++    connect(m_cornerMaskRaiseTimer, &QTimer::timeout, this, &DolphinFramelessWindowController::updateMask);
++    m_cornerMaskRaiseTimer->start();
++
++}
++
++void DolphinFramelessWindowController::updateMask()
++{
++    if (!m_window || !m_cornerMask) {
++        return;
++    }
++    const bool rounded = !m_window->isMaximized() && !m_window->isFullScreen();
++    m_cornerMask->setGeometry(m_window->rect());
++    m_cornerMask->setRoundingEnabled(rounded);
++    m_cornerMask->raise();
++
++    if (m_window->windowHandle()) {
++        const QRegion blurRegion = rounded ? roundedRegion(m_window->rect(), CornerRadius) : QRegion();
++        KWindowEffects::enableBlurBehind(m_window->windowHandle(), true, blurRegion);
++    }
++}
++
++void DolphinFramelessWindowController::clearCursorOverride()
++{
++    if (m_cursorOverrideWidget) {
++        m_cursorOverrideWidget->unsetCursor();
++        m_cursorOverrideWidget = nullptr;
++    }
++}
++
++void DolphinFramelessWindowController::updateCursorForPosition(QWidget *widget, const QPoint &posInWindow)
++{
++    const Qt::Edges edges = m_window->isMaximized() ? Qt::Edges() : edgesForPos(posInWindow, m_window->size());
++    if (edges == Qt::Edges()) {
++        clearCursorOverride();
++        return;
++    }
++    if (m_cursorOverrideWidget && m_cursorOverrideWidget != widget) {
++        clearCursorOverride();
++    }
++    m_cursorOverrideWidget = widget;
++    widget->setCursor(cursorForEdges(edges));
++}
++
++bool DolphinFramelessWindowController::eventFilter(QObject *watched, QEvent *event)
++{
++    if (!m_window) {
++        return false;
++    }
++
++    if (watched == m_window) {
++        switch (event->type()) {
++        case QEvent::Show:
++            setupEffectsOnceShown();
++            break;
++        case QEvent::Resize:
++            scheduleMaskUpdate();
++            break;
++        case QEvent::WindowStateChange:
++            m_titleBar->setMaximized(m_window->isMaximized());
++            updateMask();
++            break;
++        case QEvent::ActivationChange:
++            m_titleBar->setWindowActive(m_window->isActiveWindow());
++            break;
++        default:
++            break;
++        }
++        return false;
++    }
++
++    auto *widget = qobject_cast<QWidget *>(watched);
++    if (!widget || widget->window() != m_window || m_window->isMaximized()) {
++        return false;
++    }
++
++    if (event->type() == QEvent::MouseMove) {
++        auto *mouseEvent = static_cast<QMouseEvent *>(event);
++        const QPoint posInWindow = m_window->mapFromGlobal(mouseEvent->globalPosition().toPoint());
++        updateCursorForPosition(widget, posInWindow);
++    } else if (event->type() == QEvent::MouseButtonPress) {
++        auto *mouseEvent = static_cast<QMouseEvent *>(event);
++        if (mouseEvent->button() != Qt::LeftButton) {
++            return false;
++        }
++        const QPoint posInWindow = m_window->mapFromGlobal(mouseEvent->globalPosition().toPoint());
++        const Qt::Edges edges = edgesForPos(posInWindow, m_window->size());
++        if (edges != Qt::Edges()) {
++            m_window->windowHandle()->startSystemResize(edges);
++            return true;
++        }
++    }
++    return false;
++}
+diff --git a/src/dolphinframelesswindowcontroller.h b/src/dolphinframelesswindowcontroller.h
+new file mode 100644
+index 000000000..c07812b78
+--- /dev/null
++++ b/src/dolphinframelesswindowcontroller.h
+@@ -0,0 +1,71 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef DOLPHIN_FRAMELESS_WINDOW_CONTROLLER_H
++#define DOLPHIN_FRAMELESS_WINDOW_CONTROLLER_H
++
++#include <QObject>
++#include <QPointer>
++
++class DolphinRoundedCornerMask;
++class DolphinTitleBar;
++class KWindowShadow;
++class QTimer;
++class QWidget;
++
++/**
++ * Turns a QMainWindow into a frameless, Chrome-style window: applies
++ * Qt::FramelessWindowHint, handles edge/corner resize and drag-to-move for the
++ * parts of the window not already covered by DolphinTitleBar's own handling
++ * (its top edge and drag space), and restores the chrome KWin would otherwise
++ * have drawn: a drop shadow (KWindowShadow), background blur
++ * (KWindowEffects::enableBlurBehind) and rounded top corners, all of which are
++ * suppressed while the window is maximised or tiled.
++ *
++ * Only constructed when GeneralSettings::tabsInTitleBar() is true; when false,
++ * DolphinMainWindow behaves exactly as upstream and this class is never touched.
++ */
++class DolphinFramelessWindowController : public QObject
++{
++    Q_OBJECT
++
++public:
++    /**
++     * @param window The top-level window to make frameless (DolphinMainWindow).
++     * @param titleBar The title bar row placed above the main toolbar, used
++     *                 to keep its buttons' maximized/active state in sync.
++     */
++    DolphinFramelessWindowController(QWidget *window, DolphinTitleBar *titleBar);
++
++    /**
++     * Explicitly releases the compositor-side shadow and blur-behind registration
++     * rather than relying on process teardown to do it: KWindowShadow/KWindowEffects
++     * state is tied to the compositor connection, and an abruptly killed client
++     * (e.g. SIGTERM, as opposed to a normal Qt event-loop quit) never runs this,
++     * which can leave the compositor holding onto now-orphaned resources.
++     */
++    ~DolphinFramelessWindowController() override;
++
++protected:
++    bool eventFilter(QObject *watched, QEvent *event) override;
++
++private:
++    void setupEffectsOnceShown();
++    void scheduleMaskUpdate();
++    void updateMask();
++    void updateCursorForPosition(QWidget *widget, const QPoint &posInWindow);
++    void clearCursorOverride();
++
++    QPointer<QWidget> m_window;
++    QPointer<DolphinTitleBar> m_titleBar;
++    QPointer<QWidget> m_cursorOverrideWidget;
++    KWindowShadow *m_shadow = nullptr;
++    DolphinRoundedCornerMask *m_cornerMask = nullptr;
++    QTimer *m_maskUpdateTimer;
++    QTimer *m_cornerMaskRaiseTimer = nullptr;
++    bool m_effectsSetUp = false;
++};
++
++#endif
+diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
+index c8e7e5f7e..49e6565d1 100644
+--- a/src/dolphinmainwindow.cpp
++++ b/src/dolphinmainwindow.cpp
+@@ -13,12 +13,14 @@
+ #include "dolphinbookmarkhandler.h"
+ #include "dolphincontextmenu.h"
+ #include "dolphindockwidget.h"
++#include "dolphinframelesswindowcontroller.h"
+ #include "dolphinmainwindowadaptor.h"
+ #include "dolphinnavigatorswidgetaction.h"
+ #include "dolphinnewfilemenu.h"
+ #include "dolphinplacesmodelsingleton.h"
+ #include "dolphinrecenttabsmenu.h"
+ #include "dolphintabpage.h"
++#include "dolphintitlebar.h"
+ #include "dolphinurlnavigatorscontroller.h"
+ #include "dolphinviewcontainer.h"
+ #include "global.h"
+@@ -85,11 +87,13 @@
+ #include <QFileInfo>
+ #include <QLineEdit>
+ #include <QMenuBar>
++#include <QProxyStyle>
+ #include <QPushButton>
+ #include <QSharedPointer>
+ #include <QShowEvent>
+ #include <QStandardPaths>
+ #include <QTimer>
++#include <QToolBar>
+ #include <QToolButton>
+ #include <QtConcurrentRun>
+ #include <dolphindebug.h>
+@@ -111,6 +115,27 @@ const int CurrentDolphinVersion = 202;
+ const int MaxNumberOfNavigationentries = 12;
+ // The maximum number of "Go to Tab" shortcuts
+ const int MaxActivateTabShortcuts = 9;
++
++// QToolBarLayout positions its contained widget with a style-dependent item
++// margin (QStyle::PM_ToolBarItemMargin) that is separate from, and not
++// overridden by, QToolBar::setContentsMargins() - confirmed by logging the
++// title bar's actual position inside the toolbar, which was (3, 3) rather
++// than (0, 0) even with contents margins already zeroed. Zeroing this specific
++// metric (and PM_ToolBarFrameWidth, in case it also contributes) is what
++// finally makes the title bar sit flush with the toolbar's own edge.
++class ZeroMarginToolBarStyle : public QProxyStyle
++{
++public:
++    using QProxyStyle::QProxyStyle;
++
++    int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr, const QWidget *widget = nullptr) const override
++    {
++        if (metric == QStyle::PM_ToolBarItemMargin || metric == QStyle::PM_ToolBarFrameWidth) {
++            return 0;
++        }
++        return QProxyStyle::pixelMetric(metric, option, widget);
++    }
++};
+ }
+ 
+ DolphinMainWindow::DolphinMainWindow()
+@@ -178,6 +203,14 @@ DolphinMainWindow::DolphinMainWindow()
+     connect(m_tabWidget, &DolphinTabWidget::currentUrlChanged, this, &DolphinMainWindow::updateWindowTitle);
+     setCentralWidget(m_tabWidget);
+ 
++    if (GeneralSettings::tabsInTitleBar()) {
++        // Must be wired up before any tabs exist (none do yet at this point); the
++        // toolbar placement below has to wait until after setupGUI(), see there.
++        m_titleBar = new DolphinTitleBar(this);
++        m_tabWidget->setExternalTabBar(m_titleBar->tabBar());
++        connect(m_titleBar, &DolphinTitleBar::newTabRequested, m_tabWidget, QOverload<>::of(&DolphinTabWidget::openNewActivatedTab));
++    }
++
+     m_actionTextHelper = new SelectionMode::ActionTextHelper(this);
+     setupActions();
+ 
+@@ -213,6 +246,33 @@ DolphinMainWindow::DolphinMainWindow()
+     setupGUI(Save | Create | ToolBar, usePhoneUi ? QStringLiteral("dolphinuiforphones.rc") : QString() /* load the default dolphinui.rc file */);
+     stateChanged(QStringLiteral("new_file"));
+ 
++    if (m_titleBar) {
++        // Done here, after setupGUI(), rather than earlier: setupGUI(Save | ...)
++        // applies the user's saved toolbar layout, which would otherwise reorder
++        // or merge a toolbar added beforehand back into the real toolbar's row.
++        // insertToolBar() moves our toolbar to immediately before the real one
++        // (creating it if needed), then insertToolBarBreak() forces it onto its
++        // own row above it, rather than sharing the real toolbar's row.
++        m_titleBarToolBar = new QToolBar(QStringLiteral("titleBarToolBar"), this);
++        m_titleBarToolBar->setObjectName(QStringLiteral("titleBarToolBar"));
++        m_titleBarToolBar->setMovable(false);
++        m_titleBarToolBar->setFloatable(false);
++        m_titleBarToolBar->setContextMenuPolicy(Qt::PreventContextMenu);
++        m_titleBarToolBar->toggleViewAction()->setVisible(false);
++        // Without this, QToolBar's own contents margins would add extra space
++        // around the title bar widget it hosts.
++        m_titleBarToolBar->setContentsMargins(0, 0, 0, 0);
++        auto *zeroMarginStyle = new ZeroMarginToolBarStyle;
++        zeroMarginStyle->setParent(m_titleBarToolBar);
++        m_titleBarToolBar->setStyle(zeroMarginStyle);
++        m_titleBarToolBar->setFixedHeight(m_titleBar->sizeHint().height());
++        m_titleBarToolBar->addWidget(m_titleBar);
++        insertToolBar(toolBar(), m_titleBarToolBar);
++        insertToolBarBreak(toolBar());
++
++        new DolphinFramelessWindowController(this, m_titleBar);
++    }
++
+     QClipboard *clipboard = QApplication::clipboard();
+     connect(clipboard, &QClipboard::dataChanged, this, &DolphinMainWindow::updatePasteAction);
+ 
+diff --git a/src/dolphinmainwindow.h b/src/dolphinmainwindow.h
+index 50e944fa7..588036831 100644
+--- a/src/dolphinmainwindow.h
++++ b/src/dolphinmainwindow.h
+@@ -40,12 +40,14 @@ class DolphinSettingsDialog;
+ class DolphinViewContainer;
+ class DolphinRemoteEncoding;
+ class DolphinTabWidget;
++class DolphinTitleBar;
+ class KFileItem;
+ class KFileItemList;
+ class KJob;
+ class KNewFileMenu;
+ class KRecentFilesAction;
+ class KToolBarPopupAction;
++class QToolBar;
+ class QToolButton;
+ class PlacesPanel;
+ class TerminalPanel;
+@@ -780,6 +782,10 @@ private:
+     DolphinTabWidget *m_tabWidget;
+     DolphinViewContainer *m_activeViewContainer;
+ 
++    // Only set when GeneralSettings::tabsInTitleBar() is enabled, see the constructor.
++    DolphinTitleBar *m_titleBar = nullptr;
++    QToolBar *m_titleBarToolBar = nullptr;
++
+     DolphinViewActionHandler *m_actionHandler;
+     DolphinRemoteEncoding *m_remoteEncoding;
+     QPointer<DolphinSettingsDialog> m_settingsDialog;
+diff --git a/src/dolphinroundedcornermask.cpp b/src/dolphinroundedcornermask.cpp
+new file mode 100644
+index 000000000..0cfacc212
+--- /dev/null
++++ b/src/dolphinroundedcornermask.cpp
+@@ -0,0 +1,96 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "dolphinroundedcornermask.h"
++
++#include "dolphinframelessconstants.h"
++
++#include <QPainter>
++#include <QPainterPath>
++
++DolphinRoundedCornerMask::DolphinRoundedCornerMask(QWidget *parent)
++    : QWidget(parent)
++    , m_radius(DolphinFrameless::CornerRadius)
++{
++    setAttribute(Qt::WA_TransparentForMouseEvents);
++    setAttribute(Qt::WA_TranslucentBackground);
++    setAttribute(Qt::WA_NoSystemBackground);
++    // Without this, Qt only recomposites this overlay when *it* repaints, not
++    // when an overlapping sibling underneath it does - and Dolphin's folder
++    // view, thumbnails and file-system watches repaint almost constantly,
++    // steadily painting back over the corner cutout. This attribute is Qt's
++    // documented mechanism for exactly this: an overlay that must stay
++    // correctly composited on top whenever anything below it changes.
++    setAttribute(Qt::WA_AlwaysStackOnTop);
++}
++
++void DolphinRoundedCornerMask::setRadius(int radius)
++{
++    if (m_radius == radius) {
++        return;
++    }
++    m_radius = radius;
++    update();
++}
++
++void DolphinRoundedCornerMask::setRoundingEnabled(bool enabled)
++{
++    if (m_enabled == enabled) {
++        return;
++    }
++    m_enabled = enabled;
++    update();
++}
++
++QPainterPath DolphinRoundedCornerMask::excludedCornersPath(const QSize &size, int radius)
++{
++    const int r = radius;
++    const int w = size.width();
++    const int h = size.height();
++
++    // For each corner, the "keep" shape is the quarter-disk of a circle whose
++    // center sits r pixels inward from the literal corner point; the sliver of
++    // the r-by-r corner box that falls outside that circle is what a rounded
++    // rect's border excludes.
++    const QRectF corners[4] = {
++        QRectF(0, 0, r, r), // top-left
++        QRectF(w - r, 0, r, r), // top-right
++        QRectF(0, h - r, r, r), // bottom-left
++        QRectF(w - r, h - r, r, r), // bottom-right
++    };
++    const QPointF circleTopLeft[4] = {
++        QPointF(0, 0),
++        QPointF(w - 2 * r, 0),
++        QPointF(0, h - 2 * r),
++        QPointF(w - 2 * r, h - 2 * r),
++    };
++
++    QPainterPath excluded;
++    for (int i = 0; i < 4; ++i) {
++        QPainterPath box;
++        box.addRect(corners[i]);
++        QPainterPath circle;
++        circle.addEllipse(QRectF(circleTopLeft[i], QSizeF(2 * r, 2 * r)));
++        excluded.addPath(box.subtracted(circle));
++    }
++    return excluded;
++}
++
++void DolphinRoundedCornerMask::paintEvent(QPaintEvent *event)
++{
++    Q_UNUSED(event)
++    if (!m_enabled || m_radius <= 0) {
++        return;
++    }
++
++    QPainter painter(this);
++    // Deliberately NOT antialiased: KWindowEffects::enableBlurBehind() takes a
++    // QRegion, which is strictly binary per pixel (no partial membership) -
++    // an antialiased cut here would produce partial-alpha pixels at the curve
++    // that the (binary) blur region can't represent, i.e. exactly a 1-2px ring
++    // where the two disagree. A hard cut matches the region's own granularity.
++    painter.setCompositionMode(QPainter::CompositionMode_Source);
++    painter.fillPath(excludedCornersPath(size(), m_radius), Qt::transparent);
++}
+diff --git a/src/dolphinroundedcornermask.h b/src/dolphinroundedcornermask.h
+new file mode 100644
+index 000000000..5a9692d18
+--- /dev/null
++++ b/src/dolphinroundedcornermask.h
+@@ -0,0 +1,52 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef DOLPHIN_ROUNDED_CORNER_MASK_H
++#define DOLPHIN_ROUNDED_CORNER_MASK_H
++
++#include <QPainterPath>
++#include <QWidget>
++
++/**
++ * QWidget::setMask() only affects input hit-testing on this Wayland/KWin setup,
++ * not the actual rendered pixels (confirmed empirically: a large test radius
++ * produced zero visible rounding). This overlay instead paints the handful of
++ * pixels in each of the 4 corners that a rounded rect would exclude as
++ * genuinely transparent (QPainter::CompositionMode_Source), which works
++ * because the window already has Qt::WA_TranslucentBackground.
++ *
++ * Sits as a top-level sibling covering the whole window, raised above every
++ * other child, with Qt::WA_TransparentForMouseEvents so it never intercepts
++ * clicks meant for the real content or title bar underneath it.
++ */
++class DolphinRoundedCornerMask : public QWidget
++{
++public:
++    explicit DolphinRoundedCornerMask(QWidget *parent);
++
++    void setRadius(int radius);
++    void setRoundingEnabled(bool enabled);
++
++    /**
++     * The exact shape of the 4 small corner slivers a @p radius -rounded rect of
++     * the given @p size excludes. DolphinFramelessWindowController reuses this
++     * (rather than computing its own separate approximation of "a rounded
++     * rect") to tell KWin's blur-behind effect precisely which region to skip,
++     * so the blurred area and this widget's transparent cutouts always agree
++     * pixel-for-pixel. A mismatch between two independently-computed
++     * approximations of the same nominal shape was the cause of a previous
++     * visible sliver artifact at each corner.
++     */
++    static QPainterPath excludedCornersPath(const QSize &size, int radius);
++
++protected:
++    void paintEvent(QPaintEvent *event) override;
++
++private:
++    int m_radius;
++    bool m_enabled = true;
++};
++
++#endif
+diff --git a/src/dolphintabbar.cpp b/src/dolphintabbar.cpp
+index af08d25b4..c1a857195 100644
+--- a/src/dolphintabbar.cpp
++++ b/src/dolphintabbar.cpp
+@@ -57,8 +57,37 @@ DolphinTabBar::DolphinTabBar(QWidget *parent)
+     QTimer::singleShot(0, this, &DolphinTabBar::slotTabBarChanged);
+ }
+ 
++void DolphinTabBar::tabInserted(int index)
++{
++    QTabBar::tabInserted(index);
++    QTimer::singleShot(0, this, [this] { Q_EMIT tabCountChanged(); });
++}
++
++void DolphinTabBar::tabRemoved(int index)
++{
++    QTabBar::tabRemoved(index);
++    QTimer::singleShot(0, this, [this] { Q_EMIT tabCountChanged(); });
++}
++
++void DolphinTabBar::setTitleBarTabWidth(int width)
++{
++    if (m_titleBarTabWidth == width) {
++        return;
++    }
++    m_titleBarTabWidth = width;
++    // Force Qt to recompute its cached tab geometry after available width changes.
++    setExpanding(true);
++    updateGeometry();
++}
++
+ QSize DolphinTabBar::tabSizeHint(int index) const
+ {
++    if (property("compactTitleBarTabs").toBool()) {
++        QSize size = QTabBar::tabSizeHint(index);
++        size.setWidth(m_titleBarTabWidth > 0 ? m_titleBarTabWidth : 200);
++        return size;
++    }
++
+     if (GeneralSettings::tabStyle() == GeneralSettings::EnumTabStyle::FixedSize) {
+         QSize defaultSize = QTabBar::tabSizeHint(index);
+         defaultSize.setWidth(225);
+@@ -75,6 +104,11 @@ QSize DolphinTabBar::minimumSizeHint() const
+ {
+     QSize s = QTabBar::minimumSizeHint();
+ 
++    if (property("compactTitleBarTabs").toBool()) {
++        s.setWidth(0);
++        return s;
++    }
++
+     if (GeneralSettings::tabStyle() == GeneralSettings::EnumTabStyle::FullWidth) {
+         s.setWidth(0); // allow shrinking
+     }
+@@ -233,6 +267,13 @@ void DolphinTabBar::contextMenuEvent(QContextMenuEvent *event)
+ 
+ void DolphinTabBar::slotTabBarChanged()
+ {
++    if (property("compactTitleBarTabs").toBool()) {
++        setExpanding(true);
++        setUsesScrollButtons(false);
++        updateGeometry();
++        return;
++    }
++
+     if (GeneralSettings::tabStyle() == GeneralSettings::EnumTabStyle::FixedSize) {
+         setExpanding(false);
+         setUsesScrollButtons(true);
+diff --git a/src/dolphintabbar.h b/src/dolphintabbar.h
+index 8faccdd50..8fe6ed85b 100644
+--- a/src/dolphintabbar.h
++++ b/src/dolphintabbar.h
+@@ -15,8 +15,10 @@ class DolphinTabBar : public QTabBar
+ 
+ public:
+     explicit DolphinTabBar(QWidget *parent);
++    void setTitleBarTabWidth(int width);
+ 
+ Q_SIGNALS:
++    void tabCountChanged();
+     void openNewActivatedTab(int index);
+     void tabDragMoveEvent(int index, QDragMoveEvent *event);
+     void tabDropEvent(int index, QDropEvent *event);
+@@ -24,6 +26,8 @@ Q_SIGNALS:
+     void tabRenamed(int index, const QString &label);
+ 
+ protected:
++    void tabInserted(int index) override;
++    void tabRemoved(int index) override;
+     QSize tabSizeHint(int index) const override;
+     QSize minimumSizeHint() const override;
+     void dragEnterEvent(QDragEnterEvent *event) override;
+@@ -51,6 +55,7 @@ private:
+     void updateAutoActivationTimer(const int index);
+ 
+ private:
++    int m_titleBarTabWidth = 0;
+     QTimer *m_autoActivationTimer;
+     int m_autoActivationIndex;
+     int m_tabToBeClosedOnMiddleMouseButtonRelease = -1;
+diff --git a/src/dolphintabwidget.cpp b/src/dolphintabwidget.cpp
+index 7fbf10b19..378107979 100644
+--- a/src/dolphintabwidget.cpp
++++ b/src/dolphintabwidget.cpp
+@@ -55,6 +55,49 @@ DolphinTabWidget::DolphinTabWidget(DolphinNavigatorsWidgetAction *navigatorsWidg
+                                                                                                            // "Layered Pane" role is announced.
+ }
+ 
++void DolphinTabWidget::setExternalTabBar(DolphinTabBar *externalTabBar)
++{
++    Q_ASSERT(!m_externalTabBar);
++    Q_ASSERT(count() == 0); // must be wired up before any tabs exist, see syncing assumptions below
++
++    m_externalTabBar = externalTabBar;
++    // setTabBarAutoHide() would otherwise re-show the internal bar as soon as a
++    // second tab exists, fighting the hide() below (and visually duplicating tabs).
++    setTabBarAutoHide(false);
++    tabBar()->hide();
++
++    m_externalTabBar->setTabsClosable(tabBar()->tabsClosable());
++    m_externalTabBar->setMovable(true);
++
++    // The external tab bar drives everything a user can do to a tab; forward its signals
++    // to the exact slots that would otherwise be driven by this widget's own (now hidden) bar.
++    connect(m_externalTabBar, &DolphinTabBar::currentChanged, this, &DolphinTabWidget::setCurrentIndex);
++    connect(m_externalTabBar, &DolphinTabBar::tabCloseRequested, this, QOverload<int>::of(&DolphinTabWidget::closeTab));
++    connect(m_externalTabBar, &DolphinTabBar::tabMoved, this, [this](int from, int to) {
++        tabBar()->moveTab(from, to);
++    });
++    connect(m_externalTabBar, &DolphinTabBar::openNewActivatedTab, this, QOverload<int>::of(&DolphinTabWidget::openNewActivatedTab));
++    connect(m_externalTabBar, &DolphinTabBar::tabDragMoveEvent, this, &DolphinTabWidget::tabDragMoveEvent);
++    connect(m_externalTabBar, &DolphinTabBar::tabDropEvent, this, &DolphinTabWidget::tabDropEvent);
++    connect(m_externalTabBar, &DolphinTabBar::tabDetachRequested, this, &DolphinTabWidget::detachTab);
++    connect(m_externalTabBar, &DolphinTabBar::tabRenamed, this, &DolphinTabWidget::renameTab);
++}
++
++bool DolphinTabWidget::isTabBarEffectivelyVisible() const
++{
++    return tabBar()->isVisible() || (m_externalTabBar && m_externalTabBar->isVisible());
++}
++
++void DolphinTabWidget::syncExternalTabAppearance(int index)
++{
++    if (!m_externalTabBar) {
++        return;
++    }
++    m_externalTabBar->setTabText(index, tabBar()->tabText(index));
++    m_externalTabBar->setTabIcon(index, tabBar()->tabIcon(index));
++    m_externalTabBar->setTabToolTip(index, tabBar()->tabToolTip(index));
++}
++
+ DolphinTabPage *DolphinTabWidget::currentTabPage() const
+ {
+     return tabPageAt(currentIndex());
+@@ -129,10 +172,12 @@ void DolphinTabWidget::updateTabName(int index)
+     if (!tabPageAt(index)->customLabel().isEmpty()) {
+         QString name = tabPageAt(index)->customLabel();
+         tabBar()->setTabText(index, name);
++        syncExternalTabAppearance(index);
+         return;
+     }
+ 
+     tabBar()->setTabText(index, tabName(tabPageAt(index)));
++    syncExternalTabAppearance(index);
+ }
+ 
+ bool DolphinTabWidget::isUrlOpen(const QUrl &url) const
+@@ -454,7 +499,7 @@ void DolphinTabWidget::tabUrlChanged(const QUrl &url)
+     if (index >= 0) {
+         updateTabName(index);
+         tabBar()->setTabToolTip(index, url.toDisplayString(QUrl::PreferLocalFile));
+-        if (tabBar()->isVisible()) {
++        if (isTabBarEffectivelyVisible()) {
+             // ensure the path url ends with a slash to have proper folder icon for remote folders
+             const QUrl pathUrl = QUrl(url.adjusted(QUrl::StripTrailingSlash).toString(QUrl::FullyEncoded).append("/"));
+             tabBar()->setTabIcon(index, QIcon::fromTheme(KIO::iconNameForUrl(pathUrl)));
+@@ -462,6 +507,7 @@ void DolphinTabWidget::tabUrlChanged(const QUrl &url)
+             // Mark as dirty, actually load once the tab bar actually gets shown
+             tabBar()->setTabIcon(index, QIcon());
+         }
++        syncExternalTabAppearance(index);
+ 
+         // Emit the currentUrlChanged signal if the url of the current tab has been changed.
+         if (index == currentIndex()) {
+@@ -474,6 +520,10 @@ void DolphinTabWidget::tabUrlChanged(const QUrl &url)
+ 
+ void DolphinTabWidget::currentTabChanged(int index)
+ {
++    if (m_externalTabBar) {
++        m_externalTabBar->setCurrentIndex(index);
++    }
++
+     DolphinTabPage *tabPage = tabPageAt(index);
+     if (tabPage == m_lastViewedTab) {
+         return;
+@@ -504,7 +554,12 @@ void DolphinTabWidget::tabInserted(int index)
+ {
+     QTabWidget::tabInserted(index);
+ 
+-    if (tabBar()->isVisible()) {
++    if (m_externalTabBar) {
++        m_externalTabBar->insertTab(index, tabBar()->tabIcon(index), tabBar()->tabText(index));
++        m_externalTabBar->setTabToolTip(index, tabBar()->tabToolTip(index));
++    }
++
++    if (isTabBarEffectivelyVisible()) {
+         // Resolve all pending tab icons
+         for (int i = 0; i < count(); ++i) {
+             const QUrl url = tabPageAt(i)->activeViewContainer()->url();
+@@ -516,6 +571,7 @@ void DolphinTabWidget::tabInserted(int index)
+             if (tabBar()->tabToolTip(i).isEmpty()) {
+                 tabBar()->setTabToolTip(i, url.toDisplayString(QUrl::PreferLocalFile));
+             }
++            syncExternalTabAppearance(i);
+         }
+     }
+ 
+@@ -526,6 +582,10 @@ void DolphinTabWidget::tabRemoved(int index)
+ {
+     QTabWidget::tabRemoved(index);
+ 
++    if (m_externalTabBar) {
++        m_externalTabBar->removeTab(index);
++    }
++
+     Q_EMIT tabCountChanged(count());
+     m_lastViewedTab->setActive(true);
+ }
+diff --git a/src/dolphintabwidget.h b/src/dolphintabwidget.h
+index 5d3e84c0a..7f7832287 100644
+--- a/src/dolphintabwidget.h
++++ b/src/dolphintabwidget.h
+@@ -10,11 +10,13 @@
+ #include "dolphinnavigatorswidgetaction.h"
+ #include "dolphintabpage.h"
+ 
++#include <QPointer>
+ #include <QTabWidget>
+ #include <QUrl>
+ 
+ #include <optional>
+ 
++class DolphinTabBar;
+ class DolphinViewContainer;
+ class KConfigGroup;
+ 
+@@ -86,6 +88,16 @@ public:
+      */
+     bool isItemVisibleInAnyView(const QUrl &urlOfItem) const;
+ 
++    /**
++     * Used by TabsInTitleBar mode: makes this tab widget's own tab bar invisible and
++     * mirrors all tab state (text/icon/tooltip/current index) onto @p externalTabBar instead,
++     * which is expected to live in the window's title bar row. User interactions on
++     * @p externalTabBar (close, reorder, rename, detach, new tab, drag-and-drop) are forwarded
++     * to the same handlers normally driven by this widget's own tab bar.
++     * Must be called before any tabs are inserted, and at most once.
++     */
++    void setExternalTabBar(DolphinTabBar *externalTabBar);
++
+ Q_SIGNALS:
+     /**
+      * Is emitted when the active view has been changed, by changing the current
+@@ -250,6 +262,18 @@ private:
+      */
+     QString tabName(DolphinTabPage *tabPage) const;
+ 
++    /**
++     * @return Whether the tab bar the user actually sees is currently shown, be that
++     * this widget's own (internal) tab bar or, in TabsInTitleBar mode, the external one.
++     */
++    bool isTabBarEffectivelyVisible() const;
++
++    /**
++     * Copies tab text/icon/tooltip at @p index from the internal tab bar onto
++     * m_externalTabBar, if one has been set via setExternalTabBar().
++     */
++    void syncExternalTabAppearance(int index);
++
+     struct ViewIndex {
+         const int tabIndex;
+         const bool isInPrimaryView;
+@@ -290,6 +314,7 @@ private:
+ private:
+     QPointer<DolphinTabPage> m_lastViewedTab;
+     QPointer<DolphinNavigatorsWidgetAction> m_navigatorsWidget;
++    QPointer<DolphinTabBar> m_externalTabBar;
+ };
+ 
+ #endif
+diff --git a/src/dolphintitlebar.cpp b/src/dolphintitlebar.cpp
+new file mode 100644
+index 000000000..6c14cc126
+--- /dev/null
++++ b/src/dolphintitlebar.cpp
+@@ -0,0 +1,162 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "dolphintitlebar.h"
++
++#include "dolphincaptionbutton.h"
++#include "dolphinframelessconstants.h"
++#include "dolphintabbar.h"
++
++#include <KLocalizedString>
++
++#include <QHBoxLayout>
++#include <QMouseEvent>
++#include <QMenu>
++#include <QResizeEvent>
++#include <QSizePolicy>
++#include <QToolButton>
++#include <QWindow>
++
++DolphinTitleBar::DolphinTitleBar(QWidget *parent)
++    : QWidget(parent)
++{
++    setMouseTracking(true);
++    // Must match the caption buttons' own fixed height (46x32) exactly: with
++    // zero layout margins, any extra row height here gets centered around the
++    // buttons by Qt's layout, reintroducing the top/bottom gap that removing
++    // the margins was meant to eliminate.
++    setFixedHeight(32);
++
++    auto *layout = new QHBoxLayout(this);
++    // Flush with zero margin so the close button's hover highlight lines up
++    // exactly with the window's physical top-left corner and its rounded-corner
++    // mask, the way a native Aurorae-decorated window's button does.
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(0);
++
++    // Window buttons on the left, close/minimise/maximise, to match
++    // Sean's KWin ButtonsOnLeft=XIA setup.
++    m_closeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Close, this);
++    m_minimizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Minimize, this);
++    m_maximizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::MaximizeRestore, this);
++    layout->addWidget(m_closeButton);
++    layout->addWidget(m_minimizeButton);
++    layout->addWidget(m_maximizeButton);
++    layout->addSpacing(8);
++
++    connect(m_closeButton, &DolphinCaptionButton::clicked, this, [this] {
++        window()->close();
++    });
++    connect(m_minimizeButton, &DolphinCaptionButton::clicked, this, [this] {
++        window()->showMinimized();
++    });
++    connect(m_maximizeButton, &DolphinCaptionButton::clicked, this, &DolphinTitleBar::toggleMaximizeRestore);
++
++    m_tabBar = new DolphinTabBar(this);
++    m_tabBar->setProperty("compactTitleBarTabs", true);
++    m_tabBar->setMinimumWidth(0);
++    m_tabBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
++    connect(m_tabBar, &DolphinTabBar::tabCountChanged, this, &DolphinTitleBar::updateTitleBarTabs);
++    layout->addWidget(m_tabBar);
++
++    m_overflowButton = new QToolButton(this);
++    m_overflowButton->setText(QStringLiteral("\u25be"));
++    m_overflowButton->setToolTip(i18nc("@info:tooltip", "All Tabs"));
++    m_overflowButton->setAutoRaise(true);
++    m_overflowButton->setPopupMode(QToolButton::InstantPopup);
++    auto *overflowMenu = new QMenu(m_overflowButton);
++    m_overflowButton->setMenu(overflowMenu);
++    connect(overflowMenu, &QMenu::aboutToShow, this, [this, overflowMenu] {
++        overflowMenu->clear();
++        for (int i = 0; i < m_tabBar->count(); ++i) {
++            QAction *action = overflowMenu->addAction(m_tabBar->tabText(i));
++            action->setCheckable(true);
++            action->setChecked(i == m_tabBar->currentIndex());
++            connect(action, &QAction::triggered, this, [this, i] { m_tabBar->setCurrentIndex(i); });
++        }
++    });
++    m_overflowButton->hide();
++    layout->addWidget(m_overflowButton);
++
++    layout->addStretch(1); // Dragging area remains available to the right.
++    updateTitleBarTabs();
++
++
++}
++
++void DolphinTitleBar::resizeEvent(QResizeEvent *event)
++{
++    QWidget::resizeEvent(event);
++    updateTitleBarTabs();
++}
++
++void DolphinTitleBar::updateTitleBarTabs()
++{
++    const int n = m_tabBar->count();
++    const int captionWidth = m_closeButton->width() + m_minimizeButton->width() + m_maximizeButton->width();
++    constexpr int buttonSpacing = 8;
++    constexpr int dragSpace = 32;
++    constexpr int preferredTabWidth = 200;
++    constexpr int minimumTabWidth = 80;
++    constexpr int overflowButtonWidth = 28;
++    const int maximumSpace = qMax(0, width() - captionWidth - buttonSpacing - dragSpace);
++    const bool overflow = n > 0 && n * minimumTabWidth > maximumSpace;
++    m_overflowButton->setVisible(overflow);
++    const int tabSpace = qMax(0, maximumSpace - (overflow ? overflowButtonWidth : 0));
++    const int perTab = n > 0 ? qMin(preferredTabWidth, qMax(minimumTabWidth, tabSpace / n)) : preferredTabWidth;
++    m_tabBar->setTitleBarTabWidth(perTab);
++    m_tabBar->setMaximumWidth(qMin(n * perTab, tabSpace));
++}
++
++void DolphinTitleBar::setMaximized(bool maximized)
++{
++    m_maximizeButton->setMaximized(maximized);
++}
++
++void DolphinTitleBar::setWindowActive(bool active)
++{
++    m_closeButton->setWindowActive(active);
++    m_minimizeButton->setWindowActive(active);
++    m_maximizeButton->setWindowActive(active);
++}
++
++void DolphinTitleBar::toggleMaximizeRestore()
++{
++    if (window()->isMaximized()) {
++        window()->showNormal();
++    } else {
++        window()->showMaximized();
++    }
++}
++
++void DolphinTitleBar::mousePressEvent(QMouseEvent *event)
++{
++    // Only reached for empty drag space: clicks on the buttons/tab bar are
++    // consumed by those child widgets and never propagate up to here.
++    if (event->button() != Qt::LeftButton) {
++        return;
++    }
++    if (!window()->isMaximized() && event->pos().y() <= DolphinFrameless::ResizeMargin) {
++        window()->windowHandle()->startSystemResize(Qt::TopEdge);
++        return;
++    }
++    window()->windowHandle()->startSystemMove();
++}
++
++void DolphinTitleBar::mouseDoubleClickEvent(QMouseEvent *event)
++{
++    if (event->button() == Qt::LeftButton) {
++        toggleMaximizeRestore();
++    }
++}
++
++void DolphinTitleBar::mouseMoveEvent(QMouseEvent *event)
++{
++    if (!window()->isMaximized() && event->pos().y() <= DolphinFrameless::ResizeMargin) {
++        setCursor(Qt::SizeVerCursor);
++    } else {
++        unsetCursor();
++    }
++}
+diff --git a/src/dolphintitlebar.h b/src/dolphintitlebar.h
+new file mode 100644
+index 000000000..0f3cc1960
+--- /dev/null
++++ b/src/dolphintitlebar.h
+@@ -0,0 +1,61 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef DOLPHIN_TITLE_BAR_H
++#define DOLPHIN_TITLE_BAR_H
++
++#include <QWidget>
++
++class DolphinCaptionButton;
++class DolphinTabBar;
++class QToolButton;
++
++/**
++ * The Chrome-style title bar row used when GeneralSettings::tabsInTitleBar() is enabled:
++ * window buttons (close/minimize/maximize, in that order, to match Sean's KWin
++ * ButtonsOnLeft=XIA setup) on the left, then a compact tab bar and an overflow menu,
++ * then empty space that drags/maximizes the window like Chrome's own tab strip.
++ *
++ * This widget is installed via QMainWindow::setMenuWidget() by DolphinFramelessWindowController,
++ * which also owns the rest of the frameless-window mechanics (resize, shadow, blur,
++ * rounded corners) that this row's own drag/resize handling doesn't cover.
++ */
++class DolphinTitleBar : public QWidget
++{
++    Q_OBJECT
++
++public:
++    explicit DolphinTitleBar(QWidget *parent = nullptr);
++
++    /** The tab bar hosted in this row. Give this to DolphinTabWidget::setExternalTabBar(). */
++    DolphinTabBar *tabBar() const
++    {
++        return m_tabBar;
++    }
++
++    void setMaximized(bool maximized);
++    void setWindowActive(bool active);
++
++Q_SIGNALS:
++    void newTabRequested();
++
++protected:
++    void resizeEvent(QResizeEvent *event) override;
++    void mousePressEvent(QMouseEvent *event) override;
++    void mouseDoubleClickEvent(QMouseEvent *event) override;
++    void mouseMoveEvent(QMouseEvent *event) override;
++
++private:
++    void toggleMaximizeRestore();
++
++    DolphinCaptionButton *m_closeButton;
++    DolphinCaptionButton *m_minimizeButton;
++    DolphinCaptionButton *m_maximizeButton;
++    DolphinTabBar *m_tabBar;
++    QToolButton *m_overflowButton;
++    void updateTitleBarTabs();
++};
++
++#endif
+diff --git a/src/settings/dolphin_generalsettings.kcfg b/src/settings/dolphin_generalsettings.kcfg
+index b29526d64..981de2998 100644
+--- a/src/settings/dolphin_generalsettings.kcfg
++++ b/src/settings/dolphin_generalsettings.kcfg
+@@ -52,6 +52,10 @@
+             <default>true</default>
+             <emit signal="tabBarChanged" />
+         </entry>
++        <entry name="TabsInTitleBar" type="Bool">
++            <label>Should the tab bar be placed in the title bar next to the window buttons, Chrome-style. Requires a frameless window; takes effect after restarting Dolphin.</label>
++            <default>false</default>
++        </entry>
+         <entry name="TabStyle" type="Enum">
+             <label>Tab style</label>
+             <choices>
+diff --git a/src/settings/interface/folderstabssettingspage.cpp b/src/settings/interface/folderstabssettingspage.cpp
+index fa1b1b80f..eb5e66aa6 100644
+--- a/src/settings/interface/folderstabssettingspage.cpp
++++ b/src/settings/interface/folderstabssettingspage.cpp
+@@ -125,6 +125,8 @@ FoldersTabsSettingsPage::FoldersTabsSettingsPage(QWidget *parent)
+     topLayout->addRow(i18nc("@label:checkbox", "Tab width:"), m_alwaysShowTabBar);
+     m_showCloseButtonOnTabs = new QCheckBox(i18nc("@option:check", "Show close button on tabs"));
+     topLayout->addRow(QString(), m_showCloseButtonOnTabs);
++    m_tabsInTitleBar = new QCheckBox(i18nc("@option:check", "Place tabs in the title bar next to the window buttons (applies after restarting Dolphin)"));
++    topLayout->addRow(QString(), m_tabsInTitleBar);
+ 
+     m_tabStyleAutoWidth = new QRadioButton(i18nc("@option:radio size as in tab width", "Tab width adapts to folder name"));
+     m_tabStyleFixed = new QRadioButton(i18nc("@option:radio size as in tab width", "Tabs all have the same fixed width"));
+@@ -181,6 +183,7 @@ FoldersTabsSettingsPage::FoldersTabsSettingsPage(QWidget *parent)
+ 
+     connect(m_alwaysShowTabBar, &QCheckBox::toggled, this, &FoldersTabsSettingsPage::changed);
+     connect(m_showCloseButtonOnTabs, &QCheckBox::toggled, this, &FoldersTabsSettingsPage::changed);
++    connect(m_tabsInTitleBar, &QCheckBox::toggled, this, &FoldersTabsSettingsPage::changed);
+ 
+     connect(m_openNewTabAfterCurrentTab, &QRadioButton::toggled, this, &FoldersTabsSettingsPage::changed);
+     connect(m_openNewTabAfterLastTab, &QRadioButton::toggled, this, &FoldersTabsSettingsPage::changed);
+@@ -228,6 +231,7 @@ void FoldersTabsSettingsPage::applySettings()
+ 
+     settings->setAlwaysShowTabBar(m_alwaysShowTabBar->isChecked());
+     settings->setShowCloseButtonOnTabs(m_showCloseButtonOnTabs->isChecked());
++    settings->setTabsInTitleBar(m_tabsInTitleBar->isChecked());
+ 
+     settings->setOpenNewTabAfterLastTab(m_openNewTabAfterLastTab->isChecked());
+ 
+@@ -317,6 +321,7 @@ void FoldersTabsSettingsPage::loadSettings()
+ 
+     m_alwaysShowTabBar->setChecked(GeneralSettings::alwaysShowTabBar());
+     m_showCloseButtonOnTabs->setChecked(GeneralSettings::showCloseButtonOnTabs());
++    m_tabsInTitleBar->setChecked(GeneralSettings::tabsInTitleBar());
+ 
+     m_openNewTabAfterLastTab->setChecked(GeneralSettings::openNewTabAfterLastTab());
+     m_openNewTabAfterCurrentTab->setChecked(!m_openNewTabAfterLastTab->isChecked());
+diff --git a/src/settings/interface/folderstabssettingspage.h b/src/settings/interface/folderstabssettingspage.h
+index cf926e557..16b0e475e 100644
+--- a/src/settings/interface/folderstabssettingspage.h
++++ b/src/settings/interface/folderstabssettingspage.h
+@@ -58,6 +58,7 @@ private:
+ 
+     QCheckBox* m_alwaysShowTabBar;
+     QCheckBox* m_showCloseButtonOnTabs;
++    QCheckBox* m_tabsInTitleBar;
+ 
+     QRadioButton *m_tabStyleAutoWidth = nullptr;
+     QRadioButton *m_tabStyleFixed = nullptr;
