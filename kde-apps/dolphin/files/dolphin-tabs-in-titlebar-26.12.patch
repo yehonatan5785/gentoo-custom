@@ -35,10 +35,10 @@ index 916fb41..d94a785 100644
      trash/dolphintrash.cpp
 diff --git a/src/dolphincaptionbutton.cpp b/src/dolphincaptionbutton.cpp
 new file mode 100644
-index 0000000..d8fb621
+index 0000000..b4e740c
 --- /dev/null
 +++ b/src/dolphincaptionbutton.cpp
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,225 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -47,6 +47,9 @@ index 0000000..d8fb621
 +#include "dolphincaptionbutton.h"
 +
 +#include "dolphinframelessconstants.h"
++
++#include <KConfigGroup>
++#include <KSharedConfig>
 +
 +#include <QApplication>
 +#include <QPainter>
@@ -61,9 +64,29 @@ index 0000000..d8fb621
 +// ~/.local/share/aurorae/themes/), reused here so a frameless Dolphin window's
 +// buttons are pixel-identical to every other window's. If they are not present
 +// (e.g. on a different machine), DolphinCaptionButton falls back to icon-theme icons.
-+QString themeDirectoryName(bool dark)
++QString themeDirectoryName(bool dark, DolphinCaptionButton::Side side)
 +{
-+    return dark ? QStringLiteral("FrostDarkLeft") : QStringLiteral("FrostLightLeft");
++    if (side == DolphinCaptionButton::Side::Left) {
++        return dark ? QStringLiteral("FrostDarkLeft") : QStringLiteral("FrostLightLeft");
++    }
++    return dark ? QStringLiteral("FrostDark") : QStringLiteral("FrostLight");
++}
++
++bool isActiveFrostDecoration()
++{
++    const KConfigGroup decoration(KSharedConfig::openConfig(QStringLiteral("kwinrc")), QStringLiteral("org.kde.kdecoration2"));
++    const QString library = decoration.readEntry(QStringLiteral("library"), QString());
++    const QString theme = decoration.readEntry(QStringLiteral("theme"), QString());
++    const bool aurorae = library.contains(QStringLiteral("aurorae"), Qt::CaseInsensitive)
++        || theme.startsWith(QStringLiteral("__aurorae__svg__"));
++    if (!aurorae) {
++        return false;
++    }
++    const QString name = theme.startsWith(QStringLiteral("__aurorae__svg__"))
++        ? theme.mid(QStringLiteral("__aurorae__svg__").size())
++        : theme;
++    return name == QStringLiteral("FrostDark") || name == QStringLiteral("FrostDarkLeft")
++        || name == QStringLiteral("FrostLight") || name == QStringLiteral("FrostLightLeft");
 +}
 +
 +QString svgFileName(DolphinCaptionButton::Kind kind, bool maximized)
@@ -97,19 +120,17 @@ index 0000000..d8fb621
 +    return qGray(QApplication::palette().color(QPalette::Window).rgb()) < 128;
 +}
 +
-+// Same circle-subtraction geometry as DolphinRoundedCornerMask's top-left
-+// corner (kept in sync manually: both use DolphinFrameless::CornerRadius),
-+// but applied directly in this button's own paint. A separate overlay widget
-+// could not reliably win the stacking order against this button's own output
-+// here (confirmed empirically: painting the overlay a solid diagnostic colour
-+// did not cover this corner, while doing the same in this button's paintEvent
-+// did) - because it paints last in this region, the cut has to happen here.
-+QPainterPath topLeftCornerCut(int radius)
++// Match the binary top-corner masking used by DolphinRoundedCornerMask.
++// The caption button paints over the corner overlay, so its own paint surface
++// must also have the appropriate corner cut when it touches a window edge.
++QPainterPath topCornerCut(int radius, int width, DolphinCaptionButton::Corner corner)
 +{
++    const int x = corner == DolphinCaptionButton::Corner::TopRight ? width - radius : 0;
 +    QPainterPath box;
-+    box.addRect(QRectF(0, 0, radius, radius));
++    box.addRect(QRectF(x, 0, radius, radius));
 +    QPainterPath circle;
-+    circle.addEllipse(QRectF(0, 0, 2 * radius, 2 * radius));
++    const int circleX = corner == DolphinCaptionButton::Corner::TopRight ? width - 2 * radius : 0;
++    circle.addEllipse(QRectF(circleX, 0, 2 * radius, 2 * radius));
 +    return box.subtracted(circle);
 +}
 +}
@@ -162,16 +183,33 @@ index 0000000..d8fb621
 +    update();
 +}
 +
++void DolphinCaptionButton::setSide(Side side)
++{
++    if (m_side == side) {
++        return;
++    }
++    m_side = side;
++    reloadRenderer();
++}
++
++void DolphinCaptionButton::setCorner(Corner corner)
++{
++    m_corner = corner;
++    update();
++}
++
 +void DolphinCaptionButton::reloadRenderer()
 +{
-+    const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-+                                                  QStringLiteral("aurorae/themes/%1/%2.svg").arg(themeDirectoryName(isDarkPalette()), svgFileName(m_kind, m_maximized)));
-+    if (!path.isEmpty()) {
-+        auto renderer = std::make_unique<QSvgRenderer>(path);
-+        if (renderer->isValid()) {
-+            m_renderer = std::move(renderer);
-+            update();
-+            return;
++    if (isActiveFrostDecoration()) {
++        const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                     QStringLiteral("aurorae/themes/%1/%2.svg").arg(themeDirectoryName(isDarkPalette(), m_side), svgFileName(m_kind, m_maximized)));
++        if (!path.isEmpty()) {
++            auto renderer = std::make_unique<QSvgRenderer>(path);
++            if (renderer->isValid()) {
++                m_renderer = std::move(renderer);
++                update();
++                return;
++            }
 +        }
 +    }
 +    m_renderer.reset();
@@ -205,28 +243,33 @@ index 0000000..d8fb621
 +        }
 +    }
 +    if (!rendered) {
-+        // Fallback: a plain icon-theme icon, with a simple hover/press background.
++        // Fallback for Breeze and other decorations: keep the hover feedback
++        // local to the icon instead of filling the entire 46x32 caption button.
++        // Frost SVGs above retain their original native hover artwork.
 +        if (underMouse() || isDown()) {
-+            painter.fillRect(rect(), palette().color(isDown() ? QPalette::Mid : QPalette::Midlight));
++            QColor hover = palette().color(QPalette::WindowText);
++            hover.setAlpha(isDown() ? 55 : 28);
++            const QRectF highlight((width() - 28) / 2.0, (height() - 28) / 2.0, 28, 28);
++            painter.setPen(Qt::NoPen);
++            painter.setBrush(hover);
++            painter.drawRoundedRect(highlight, 8, 8);
 +        }
 +        m_fallbackIcon.paint(&painter, rect().adjusted(width() / 4, height() / 4, -width() / 4, -height() / 4));
 +    }
 +
-+    if (m_kind == Kind::Close) {
-+        // Not antialiased, to match the binary (no partial-alpha) nature of the
-+        // QRegion given to KWindowEffects::enableBlurBehind() for this same
-+        // corner - see dolphinroundedcornermask.cpp for why that matters.
++    if (m_corner != Corner::None) {
++        // Keep the cut binary to match the KWindowEffects blur-behind region.
 +        painter.setRenderHint(QPainter::Antialiasing, false);
 +        painter.setCompositionMode(QPainter::CompositionMode_Source);
-+        painter.fillPath(topLeftCornerCut(DolphinFrameless::CornerRadius), Qt::transparent);
++        painter.fillPath(topCornerCut(DolphinFrameless::CornerRadius, width(), m_corner), Qt::transparent);
 +    }
 +}
 diff --git a/src/dolphincaptionbutton.h b/src/dolphincaptionbutton.h
 new file mode 100644
-index 0000000..dd8c789
+index 0000000..4fbf13d
 --- /dev/null
 +++ b/src/dolphincaptionbutton.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,65 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -259,6 +302,9 @@ index 0000000..dd8c789
 +        MaximizeRestore,
 +    };
 +
++    enum class Side { Left, Right };
++    enum class Corner { None, TopLeft, TopRight };
++
 +    explicit DolphinCaptionButton(Kind kind, QWidget *parent = nullptr);
 +    ~DolphinCaptionButton() override;
 +
@@ -269,6 +315,8 @@ index 0000000..dd8c789
 +
 +    /** Whether the top-level window containing this button is the active (focused) window. */
 +    void setWindowActive(bool active);
++    void setSide(Side side);
++    void setCorner(Corner corner);
 +
 +protected:
 +    void paintEvent(QPaintEvent *event) override;
@@ -278,6 +326,8 @@ index 0000000..dd8c789
 +    void reloadRenderer();
 +
 +    Kind m_kind;
++    Side m_side = Side::Left;
++    Corner m_corner = Corner::None;
 +    bool m_maximized = false;
 +    bool m_windowActive = true;
 +    std::unique_ptr<QSvgRenderer> m_renderer;
@@ -1326,10 +1376,10 @@ index edac345..58736af 100644
  #endif
 diff --git a/src/dolphintitlebar.cpp b/src/dolphintitlebar.cpp
 new file mode 100644
-index 0000000..6c14cc1
+index 0000000..c005487
 --- /dev/null
 +++ b/src/dolphintitlebar.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,215 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -1341,12 +1391,15 @@ index 0000000..6c14cc1
 +#include "dolphinframelessconstants.h"
 +#include "dolphintabbar.h"
 +
++#include <KConfigGroup>
 +#include <KLocalizedString>
++#include <KSharedConfig>
 +
 +#include <QHBoxLayout>
 +#include <QMouseEvent>
 +#include <QMenu>
 +#include <QResizeEvent>
++#include <QSet>
 +#include <QSizePolicy>
 +#include <QToolButton>
 +#include <QWindow>
@@ -1368,15 +1421,59 @@ index 0000000..6c14cc1
 +    layout->setContentsMargins(0, 0, 0, 0);
 +    layout->setSpacing(0);
 +
-+    // Window buttons on the left, close/minimise/maximise, to match
-+    // Sean's KWin ButtonsOnLeft=XIA setup.
 +    m_closeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Close, this);
 +    m_minimizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Minimize, this);
 +    m_maximizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::MaximizeRestore, this);
-+    layout->addWidget(m_closeButton);
-+    layout->addWidget(m_minimizeButton);
-+    layout->addWidget(m_maximizeButton);
-+    layout->addSpacing(8);
++
++    // KWin's decoration button layout uses X=close, I=minimise, A=maximise.
++    // An absent side is empty when the other side is explicitly configured.
++    // If neither side is configured, use KWin's conventional right-side order.
++    const KConfigGroup decoration(KSharedConfig::openConfig(QStringLiteral("kwinrc")), QStringLiteral("org.kde.kdecoration2"));
++    QString leftOrder = decoration.readEntry(QStringLiteral("ButtonsOnLeft"), QString());
++    QString rightOrder = decoration.readEntry(QStringLiteral("ButtonsOnRight"), QString());
++    if (!decoration.hasKey(QStringLiteral("ButtonsOnLeft")) && !decoration.hasKey(QStringLiteral("ButtonsOnRight"))) {
++        rightOrder = QStringLiteral("IAX");
++    }
++
++    QSet<DolphinCaptionButton *> placed;
++    const auto buttonsForOrder = [this, &placed](const QString &order, DolphinCaptionButton::Side side) {
++        QList<DolphinCaptionButton *> buttons;
++        for (const QChar code : order) {
++            DolphinCaptionButton *button = nullptr;
++            if (code == QLatin1Char('X')) {
++                button = m_closeButton;
++            } else if (code == QLatin1Char('I')) {
++                button = m_minimizeButton;
++            } else if (code == QLatin1Char('A')) {
++                button = m_maximizeButton;
++            }
++            if (button && !placed.contains(button)) {
++                placed.insert(button);
++                button->setSide(side);
++                buttons.append(button);
++            }
++        }
++        return buttons;
++    };
++    const auto leftButtons = buttonsForOrder(leftOrder, DolphinCaptionButton::Side::Left);
++    const auto rightButtons = buttonsForOrder(rightOrder, DolphinCaptionButton::Side::Right);
++    if (!leftButtons.isEmpty()) {
++        leftButtons.first()->setCorner(DolphinCaptionButton::Corner::TopLeft);
++    }
++    if (!rightButtons.isEmpty()) {
++        rightButtons.last()->setCorner(DolphinCaptionButton::Corner::TopRight);
++    }
++    for (DolphinCaptionButton *button : {m_closeButton, m_minimizeButton, m_maximizeButton}) {
++        button->setVisible(placed.contains(button));
++    }
++    m_captionWidth = 46 * placed.size();
++    m_buttonSpacing = (!leftButtons.isEmpty() ? 8 : 0) + (!rightButtons.isEmpty() ? 8 : 0);
++    for (DolphinCaptionButton *button : leftButtons) {
++        layout->addWidget(button);
++    }
++    if (!leftButtons.isEmpty()) {
++        layout->addSpacing(8);
++    }
 +
 +    connect(m_closeButton, &DolphinCaptionButton::clicked, this, [this] {
 +        window()->close();
@@ -1412,7 +1509,13 @@ index 0000000..6c14cc1
 +    m_overflowButton->hide();
 +    layout->addWidget(m_overflowButton);
 +
-+    layout->addStretch(1); // Dragging area remains available to the right.
++    layout->addStretch(1); // Dragging area remains between the tabs and right-hand buttons.
++    if (!rightButtons.isEmpty()) {
++        layout->addSpacing(8);
++    }
++    for (DolphinCaptionButton *button : rightButtons) {
++        layout->addWidget(button);
++    }
 +    updateTitleBarTabs();
 +
 +
@@ -1427,8 +1530,8 @@ index 0000000..6c14cc1
 +void DolphinTitleBar::updateTitleBarTabs()
 +{
 +    const int n = m_tabBar->count();
-+    const int captionWidth = m_closeButton->width() + m_minimizeButton->width() + m_maximizeButton->width();
-+    constexpr int buttonSpacing = 8;
++    const int captionWidth = m_captionWidth;
++    const int buttonSpacing = m_buttonSpacing;
 +    constexpr int dragSpace = 32;
 +    constexpr int preferredTabWidth = 200;
 +    constexpr int minimumTabWidth = 80;
@@ -1494,10 +1597,10 @@ index 0000000..6c14cc1
 +}
 diff --git a/src/dolphintitlebar.h b/src/dolphintitlebar.h
 new file mode 100644
-index 0000000..0f3cc19
+index 0000000..7344ba6
 --- /dev/null
 +++ b/src/dolphintitlebar.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,62 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -1514,9 +1617,8 @@ index 0000000..0f3cc19
 +
 +/**
 + * The Chrome-style title bar row used when GeneralSettings::tabsInTitleBar() is enabled:
-+ * window buttons (close/minimize/maximize, in that order, to match Sean's KWin
-+ * ButtonsOnLeft=XIA setup) on the left, then a compact tab bar and an overflow menu,
-+ * then empty space that drags/maximizes the window like Chrome's own tab strip.
++ * KWin-configured left/right window buttons with a compact tab bar and overflow
++ * menu between them, plus empty space that drags/maximizes the window.
 + *
 + * This widget is installed via QMainWindow::setMenuWidget() by DolphinFramelessWindowController,
 + * which also owns the rest of the frameless-window mechanics (resize, shadow, blur,
@@ -1555,6 +1657,8 @@ index 0000000..0f3cc19
 +    DolphinCaptionButton *m_maximizeButton;
 +    DolphinTabBar *m_tabBar;
 +    QToolButton *m_overflowButton;
++    int m_captionWidth = 0;
++    int m_buttonSpacing = 0;
 +    void updateTitleBarTabs();
 +};
 +
