@@ -1,0 +1,2118 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 510ae585b2b3074ce99b50704bc9d5f6a8376d66..98dfaa4f5d2dac8ca8c2ab1fb14effb64c203cc2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -40,6 +40,7 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED
+     Core
+     Multimedia
+     PrintSupport
++    Svg
+     Widgets
+ )
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index b3bdc9674ae5d7f05624169000e608062fcbab54..47c1ae0a32fc841764995e23ab9323a3623d1e1a 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -300,6 +300,8 @@ install(TARGETS konsoleprivate ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMEL
+ add_library(konsoleapp
+     Application.cpp
+     MainWindow.cpp
++    widgets/ExperimentalTitleBar.cpp
++    widgets/ExperimentalTitleBarController.cpp
+     settings/ConfigurationDialog.cpp
+     settings/ConfigDialogButtonGroupManager.cpp
+     settings/TemporaryFilesSettings.cpp
+@@ -321,6 +323,7 @@ target_link_libraries(konsoleapp
+     PRIVATE
+         konsoleprivate
+         konsolelogging
++        Qt6::Svg
+         KF6::Bookmarks
+         KF6::Crash
+         KF6::I18n
+diff --git a/src/MainWindow.cpp b/src/MainWindow.cpp
+index 76a3b61bde1c9a3792db9c6838ad357c1e7a005a..67bb33f5a3c091ae7487cce9fa9eb60b11e1fa21 100644
+--- a/src/MainWindow.cpp
++++ b/src/MainWindow.cpp
+@@ -7,16 +7,26 @@
+ // Own
+ #include "MainWindow.h"
+ #include "config-konsole.h"
++#include "widgets/ExperimentalTitleBar.h"
++#include "widgets/ExperimentalTitleBarController.h"
+ 
+ // Qt
++#include <QCloseEvent>
+ #include <QColor>
+ #include <QDateTime>
++#include <QDebug>
+ #include <QGuiApplication>
++#include <QLayout>
+ #include <QMenu>
+ #include <QMenuBar>
+ #include <QMouseEvent>
+ #include <QScreen>
++#include <QSignalBlocker>
+ #include <QStyleHints>
++#include <QTabBar>
++#include <QTimer>
++#include <QToolButton>
++#include <QVBoxLayout>
+ #include <QWindow>
+ #if HAVE_DBUS
+ #include <QDBusConnection>
+@@ -73,7 +83,9 @@
+ #include "settings/TemporaryFilesSettings.h"
+ #include "settings/ThumbnailsSettings.h"
+ 
++#include "terminalDisplay/TerminalColor.h"
+ #include "terminalDisplay/TerminalDisplay.h"
++#include "widgets/DetachableTabBar.h"
+ #include "widgets/ViewContainer.h"
+ 
+ #include "pluginsystem/IKonsolePlugin.h"
+@@ -143,7 +155,90 @@ MainWindow::MainWindow()
+     connect(_viewManager, &Konsole::ViewManager::terminalsDetached, this, &Konsole::MainWindow::terminalsDetached);
+     connect(_viewManager, &Konsole::ViewManager::activationRequest, this, &Konsole::MainWindow::activationRequest);
+ 
+-    setCentralWidget(_viewManager->widget());
++    // The titlebar tab bar mirrors the authoritative QTabWidget and never
++    // takes ownership of its DetachableTabBar or session pages.
++    _titleBar = new ExperimentalTitleBar(this);
++    _titleBarTabs = _titleBar->tabBar();
++    _titleBarHost = new QWidget(this);
++    _titleBarHost->setObjectName(QStringLiteral("experimentalTitleBarHost"));
++    _titleBarHost->setAttribute(Qt::WA_TranslucentBackground);
++    _titleBarHost->setAttribute(Qt::WA_NoSystemBackground);
++    _titleBarHost->setAutoFillBackground(false);
++    auto *titleBarHostLayout = new QVBoxLayout(_titleBarHost);
++    titleBarHostLayout->setContentsMargins(0, 0, 0, 0);
++    titleBarHostLayout->setSpacing(0);
++    titleBarHostLayout->addWidget(_titleBar);
++    _menuBarMirror = new QMenuBar(_titleBarHost);
++    _menuBarMirror->setObjectName(QStringLiteral("experimentalTitleBarMenuBar"));
++    _menuBarMirror->hide();
++    titleBarHostLayout->insertWidget(1, _menuBarMirror);
++    titleBarHostLayout->addWidget(_viewManager->widget());
++    setCentralWidget(_titleBarHost);
++    menuBar()->installEventFilter(this);
++    _titleBarController = new ExperimentalTitleBarController(this, _titleBar);
++
++    connect(_titleBarTabs, &QTabBar::currentChanged, this, [this](int index) {
++        if (index < 0 || !_viewManager || !_viewManager->activeContainer()) {
++            return;
++        }
++        auto *container = _viewManager->activeContainer();
++        if (index < container->count()) {
++            container->setCurrentIndex(index);
++            if (QWidget *view = container->currentWidget()) {
++                view->setFocus(Qt::OtherFocusReason);
++            }
++        }
++    });
++    connect(_titleBarTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
++        if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr; container && index >= 0 && index < container->count()) {
++            container->setCurrentIndex(index);
++            container->closeCurrentTab();
++        }
++    });
++    connect(_titleBarTabs, &QTabBar::tabMoved, this, [this](int from, int to) {
++        if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr;
++            container && from >= 0 && to >= 0 && from < container->count() && to < container->count()) {
++            container->tabBar()->moveTab(from, to);
++        }
++    });
++    if (auto *detachableTabs = qobject_cast<DetachableTabBar *>(_titleBarTabs)) {
++        connect(detachableTabs, &DetachableTabBar::detachTab, this, [this](int index) {
++            if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr; container && index >= 0 && index < container->count()) {
++                Q_EMIT container->detachTab(index);
++            }
++        });
++        connect(detachableTabs, &DetachableTabBar::moveTabToWindow, this, [this](int index, QWidget *window) {
++            if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr; container && index >= 0 && index < container->count()) {
++                container->moveTabToWindow(index, window);
++            }
++        });
++    }
++    auto syncTitleTabs = [this] {
++        updateTitleBarTabs();
++    };
++    connect(_viewManager, &ViewManager::activeViewChanged, this, [syncTitleTabs](SessionController *) {
++        syncTitleTabs();
++    });
++    connect(_viewManager, &ViewManager::viewPropertiesChanged, this, [syncTitleTabs] {
++        syncTitleTabs();
++    });
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::tabsChanged, this, syncTitleTabs);
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::currentChanged, this, [syncTitleTabs](int) {
++        syncTitleTabs();
++    });
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::setColor, this, [syncTitleTabs](int, const QColor &) {
++        syncTitleTabs();
++    });
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::removeColor, this, [syncTitleTabs](int) {
++        syncTitleTabs();
++    });
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::setProgress, this, [syncTitleTabs](int, const std::optional<int> &) {
++        syncTitleTabs();
++    });
++    connect(KonsoleSettings::self(), &KonsoleSettings::configChanged, this, &MainWindow::updateTitleBarMode);
++    updateTitleBarTabs();
++    updateTitleBarMode();
++    updateTitleBarAppearance();
+ 
+     // disable automatically generated accelerators in top-level
+     // menu items - to avoid conflicting with Alt+[Letter] shortcuts
+@@ -154,12 +249,14 @@ MainWindow::MainWindow()
+     const QString xmlFile = componentName() + QLatin1String("ui.rc"); // Typically "konsoleui.rc"
+     // The "Create" flag will make it call createGUI()
+     setupGUI(guiOpts, xmlFile);
++    syncMenuBarMirror();
+ 
+     // Hamburger menu for when the menubar is hidden
+     _hamburgerMenu = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
+     _hamburgerMenu->setShowMenuBarAction(_toggleMenuBarAction);
+     _hamburgerMenu->setMenuBar(menuBar());
+     connect(_hamburgerMenu, &KHamburgerMenu::aboutToShowMenu, this, &MainWindow::updateHamburgerMenu);
++    updateTitleBarMode();
+ 
+     // remember the original menu accelerators for later use
+     rememberMenuAccelerators();
+@@ -330,6 +427,7 @@ void MainWindow::activeViewChanged(SessionController *controller)
+ 
+     controller->setShowMenuAction(_toggleMenuBarAction);
+     guiFactory()->addClient(controller);
++    updateTitleBarMode();
+ 
+     // update session title to match newly activated session
+     activeViewTitleChanged(controller);
+@@ -341,6 +439,7 @@ void MainWindow::activeViewChanged(SessionController *controller)
+     for (IKonsolePlugin *plugin : _plugins) {
+         plugin->activeViewChanged(controller, this);
+     }
++    updateTitleBarAppearance();
+ }
+ 
+ void MainWindow::activeViewTitleChanged(ViewProperties *properties)
+@@ -479,6 +578,8 @@ void MainWindow::setupActions()
+         if (mw.exists() && !mw.readEntry("MenuBar", "").isEmpty()) {
+             mw.writeEntry("MenuBar", checked ? "Enabled" : "Disabled");
+         }
++        _menuBarVisibilityPreference = checked;
++        updateMenuBarVisibility();
+     });
+ 
+     // Set up themes
+@@ -629,7 +730,9 @@ void MainWindow::applyMainWindowSettings(const KConfigGroup &config)
+         }
+     }
+ 
+-    _toggleMenuBarAction->setChecked(menuBar()->isVisibleTo(this));
++    _menuBarVisibilityPreference = menuBar()->isVisibleTo(this);
++    _toggleMenuBarAction->setChecked(_menuBarVisibilityPreference);
++    updateMenuBarVisibility();
+ }
+ 
+ BookmarkHandler *MainWindow::bookmarkHandler() const
+@@ -1124,7 +1227,9 @@ void MainWindow::showSettingsDialog(const bool showProfilePage)
+ 
+ void MainWindow::applyKonsoleSettings()
+ {
+-    setRemoveWindowTitleBarAndFrame(KonsoleSettings::removeWindowTitleBarAndFrame());
++    updateTitleBarMode();
++    const bool tabsInTitleBar = qApp->applicationName() == QLatin1String("konsole") && KonsoleSettings::tabsInTitleBar();
++    setRemoveWindowTitleBarAndFrame(KonsoleSettings::removeWindowTitleBarAndFrame() || tabsInTitleBar);
+     if (KonsoleSettings::allowMenuAccelerators()) {
+         restoreMenuAccelerators();
+     } else {
+@@ -1147,6 +1252,135 @@ void MainWindow::applyKonsoleSettings()
+     updateProgress();
+ }
+ 
++void MainWindow::updateTitleBarMode()
++{
++    if (!_titleBar) {
++        return;
++    }
++    const bool tabsEnabled = qApp->applicationName() == QLatin1String("konsole") && KonsoleSettings::tabsInTitleBar();
++    const bool frameless = KonsoleSettings::removeWindowTitleBarAndFrame() || tabsEnabled;
++    _titleBar->setCloseTabOptions(KonsoleSettings::closeTabButton() == KonsoleSettings::EnumCloseTabButton::OnEachTab,
++                                  KonsoleSettings::closeTabButton() == KonsoleSettings::EnumCloseTabButton::OnTabBar);
++    _titleBar->setTabsVisible(tabsEnabled);
++    _titleBar->setVisible(frameless);
++    if (_titleBarHost) {
++        _titleBarHost->setVisible(true);
++        _titleBar->setVisible(frameless);
++    }
++    for (QToolBar *toolbar : findChildren<QToolBar *>()) {
++        if (toolbar == nullptr) {
++            continue;
++        }
++        if (tabsEnabled) {
++            if (!_standardToolBarVisibility.contains(toolbar)) {
++                _standardToolBarVisibility.insert(toolbar, toolbar->toggleViewAction()->isChecked());
++                connect(toolbar, &QObject::destroyed, this, [this, toolbar] {
++                    _standardToolBarVisibility.remove(toolbar);
++                });
++            }
++            toolbar->hide();
++        } else if (_standardToolBarVisibility.contains(toolbar)) {
++            toolbar->setVisible(_standardToolBarVisibility.take(toolbar));
++        }
++    }
++    if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr) {
++        container->setTitleBarTabsEnabled(tabsEnabled);
++    }
++    if (_titleBarController) {
++        _titleBarController->setEnabled(frameless);
++    }
++    updateMenuBarVisibility();
++    updateTitleBarTabs();
++    updateTitleBarAppearance();
++}
++
++void MainWindow::updateMenuBarVisibility()
++{
++    if (!_menuBarMirror || !_toggleMenuBarAction) {
++        return;
++    }
++    const bool tabsEnabled = qApp->applicationName() == QLatin1String("konsole") && KonsoleSettings::tabsInTitleBar();
++    _menuBarMirror->setVisible(tabsEnabled && _menuBarVisibilityPreference);
++    menuBar()->setVisible(!tabsEnabled && _menuBarVisibilityPreference);
++    _toggleMenuBarAction->setChecked(_menuBarVisibilityPreference);
++}
++
++void MainWindow::syncMenuBarMirror()
++{
++    if (!_menuBarMirror) {
++        return;
++    }
++    _menuBarMirror->clear();
++    _menuBarMirror->addActions(menuBar()->actions());
++}
++
++void MainWindow::updateTitleBarAppearance()
++{
++    if (!_titleBar) {
++        return;
++    }
++
++    _titleBar->setBackgroundPainter({});
++    QObject::disconnect(_titleBarPaletteConnection);
++    QColor background = palette().color(QPalette::Window);
++    qreal opacity = 1.0;
++    if (_viewManager) {
++        if (auto *controller = _viewManager->activeViewController()) {
++            if (TerminalDisplay *display = controller->view().data()) {
++                auto *terminalColor = display->terminalColor();
++                background = terminalColor->backgroundColor();
++                if (testAttribute(Qt::WA_TranslucentBackground)) {
++                    opacity = terminalColor->opacity();
++                }
++                QPointer<TerminalDisplay> activeDisplay(display);
++                _titleBar->setBackgroundPainter([activeDisplay](QPainter &painter, const QRect &rect) {
++                    if (activeDisplay) {
++                        activeDisplay->drawTitleBarBackground(painter, rect);
++                    }
++                });
++
++                _titleBarPaletteConnection = connect(terminalColor, &TerminalColor::onPalette, this, [this](const QPalette &) {
++                    updateTitleBarAppearance();
++                });
++            }
++        }
++    }
++    _titleBar->setWindowBackground(background, opacity);
++}
++
++void MainWindow::updateTitleBarTabs()
++{
++    if (!_titleBarTabs || !_viewManager) {
++        return;
++    }
++    auto *container = _viewManager->activeContainer();
++    if (!container) {
++        return;
++    }
++    const QSignalBlocker blocker(_titleBarTabs);
++    while (_titleBarTabs->count() > container->count()) {
++        _titleBarTabs->removeTab(_titleBarTabs->count() - 1);
++    }
++    for (int i = 0; i < container->count(); ++i) {
++        const QString text = container->tabText(i);
++        const QIcon icon = container->tabIcon(i);
++        if (i >= _titleBarTabs->count()) {
++            _titleBarTabs->addTab(text);
++        } else {
++            _titleBarTabs->setTabText(i, text);
++            _titleBarTabs->setTabIcon(i, icon);
++        }
++        _titleBarTabs->setTabIcon(i, icon);
++        _titleBarTabs->setTabToolTip(i, container->tabToolTip(i));
++        _titleBarTabs->setTabData(i, container->tabBar()->tabData(i));
++    }
++    _titleBarTabs->setCurrentIndex(container->currentIndex());
++    _titleBar->refreshTabWidth();
++    _titleBar->scheduleLayoutDiagnostics(container->count(), container->currentIndex());
++    Q_ASSERT(_titleBarTabs->count() == container->count());
++    Q_ASSERT(_titleBarTabs->currentIndex() == container->currentIndex());
++}
++
+ void MainWindow::applyThemeProfile()
+ {
+     if (!KonsoleSettings::syncProfileWithSystemTheme()) {
+@@ -1164,23 +1398,26 @@ void MainWindow::applyThemeProfile()
+ 
+ void MainWindow::activateMenuBar()
+ {
+-    const QList<QAction *> menuActions = menuBar()->actions();
++    QMenuBar *visibleMenuBar = _menuBarMirror && _menuBarMirror->isVisible() ? _menuBarMirror : menuBar();
++    const QList<QAction *> menuActions = visibleMenuBar->actions();
+ 
+     if (menuActions.isEmpty()) {
+         return;
+     }
+ 
+     // Show menubar if it is hidden at the moment
+-    if (menuBar()->isHidden()) {
+-        menuBar()->setVisible(true);
++    if (visibleMenuBar->isHidden()) {
++        _menuBarVisibilityPreference = true;
+         _toggleMenuBarAction->setChecked(true);
++        updateMenuBarVisibility();
++        visibleMenuBar = _menuBarMirror && _menuBarMirror->isVisible() ? _menuBarMirror : menuBar();
+     }
+ 
+     // First menu action should be 'File'
+     QAction *menuAction = menuActions.first();
+ 
+     // TODO: Handle when menubar is top level (MacOS)
+-    menuBar()->setActiveAction(menuAction);
++    visibleMenuBar->setActiveAction(menuAction);
+ }
+ 
+ void MainWindow::configureNotifications()
+@@ -1188,24 +1425,33 @@ void MainWindow::configureNotifications()
+     KNotifyConfigWidget::configure(this);
+ }
+ 
+-void MainWindow::setBlur(bool blur)
++void MainWindow::setBlur(bool)
+ {
+     if (_pluggedController.isNull()) {
+         return;
+     }
+ 
++    const bool blur = ViewManager::profileHasBlurEnabled(SessionManager::instance()->sessionProfile(_pluggedController->session()));
++
++    if (_pluggedController->isKonsolePart()) {
++        _blurEnabled = false;
++        if (_titleBarController) {
++            _titleBarController->setBlurEnabled(false);
++        }
++        return;
++    }
++
+     // Saves 70-100ms when starting
+     if (blur == _blurEnabled) {
+         return;
+     }
+     _blurEnabled = blur;
+-
+-    if (!_pluggedController->isKonsolePart()) {
+-        if (QWindow *window = windowHandle()) {
+-            KWindowEffects::enableBlurBehind(window, blur);
+-        } else {
+-            qCWarning(KonsoleDebug) << "Blur effect couldn't be enabled.";
+-        }
++    if (_titleBarController) {
++        _titleBarController->setBlurEnabled(blur);
++    } else if (QWindow *window = windowHandle()) {
++        KWindowEffects::enableBlurBehind(window, blur);
++    } else {
++        qCWarning(KonsoleDebug) << "Blur effect couldn't be enabled.";
+     }
+ }
+ 
+@@ -1304,6 +1550,26 @@ void MainWindow::showEvent(QShowEvent *event)
+     KXmlGuiWindow::showEvent(event);
+ }
+ 
++void MainWindow::closeEvent(QCloseEvent *event)
++{
++    if (KonsoleSettings::tabsInTitleBar()) {
++        // Let KMainWindow persist the user's preference, not the temporarily
++        // hidden managed bar used while its mirrored presentation is active.
++        menuBar()->setVisible(_menuBarVisibilityPreference);
++        for (auto it = _standardToolBarVisibility.cbegin(); it != _standardToolBarVisibility.cend(); ++it) {
++            if (it.key()) {
++                it.key()->setVisible(it.value());
++            }
++        }
++    }
++
++    KXmlGuiWindow::closeEvent(event);
++
++    if (!event->isAccepted() && KonsoleSettings::tabsInTitleBar()) {
++        updateTitleBarMode();
++    }
++}
++
+ void MainWindow::triggerAction(const QString &name) const
+ {
+     if (auto action = actionCollection()->action(name)) {
+@@ -1315,6 +1581,9 @@ void MainWindow::triggerAction(const QString &name) const
+ 
+ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
+ {
++    if (obj == menuBar() && (event->type() == QEvent::ActionAdded || event->type() == QEvent::ActionRemoved)) {
++        QTimer::singleShot(0, this, &MainWindow::syncMenuBarMirror);
++    }
+     if (!_pluggedController.isNull() && obj == _pluggedController->view()) {
+         switch (event->type()) {
+         case QEvent::MouseButtonPress:
+diff --git a/src/MainWindow.h b/src/MainWindow.h
+index 9d1d73a5d9ce68d10df13f1de60727f962da91d8..48f6bf1c62887bc25e832b109caee5d116ceb830 100644
+--- a/src/MainWindow.h
++++ b/src/MainWindow.h
+@@ -10,6 +10,8 @@
+ // Qt
+ #include <QAction>
+ #include <QExplicitlySharedDataPointer>
++#include <QHash>
++#include <QMetaObject>
+ #include <QPointer>
+ #include <QUrl>
+ 
+@@ -28,6 +30,12 @@
+ class KActionMenu;
+ class KHamburgerMenu;
+ class KToggleAction;
++class KToolBar;
++class QWidget;
++class QTabBar;
++class QToolBar;
++class QMenuBar;
++class QCloseEvent;
+ 
+ namespace Konsole
+ {
+@@ -42,6 +50,8 @@ class ProfileList;
+ class ContainerList;
+ class IKonsolePlugin;
+ class BookmarkHandler;
++class ExperimentalTitleBar;
++class ExperimentalTitleBarController;
+ struct ContainerInfo;
+ 
+ /**
+@@ -148,6 +158,7 @@ Q_SIGNALS:
+ protected:
+     // Reimplemented for internal reasons.
+     void showEvent(QShowEvent *event) override;
++    void closeEvent(QCloseEvent *event) override;
+     bool eventFilter(QObject *obj, QEvent *event) override;
+ 
+     // reimplemented from KMainWindow
+@@ -206,6 +217,11 @@ public Q_SLOTS:
+     void viewFullScreen(bool fullScreen);
+ 
+ private:
++    void updateTitleBarTabs();
++    void updateTitleBarMode();
++    void updateTitleBarAppearance();
++    void updateMenuBarVisibility();
++    void syncMenuBarMirror();
+     void applyMainWindowSettings(const KConfigGroup &config) override;
+ 
+     /**
+@@ -235,6 +251,13 @@ private:
+ private:
+     ViewManager *_viewManager;
+     BookmarkHandler *_bookmarkHandler;
++    ExperimentalTitleBar *_titleBar = nullptr;
++    ExperimentalTitleBarController *_titleBarController = nullptr;
++    QWidget *_titleBarHost = nullptr;
++    QMenuBar *_menuBarMirror = nullptr;
++    QTabBar *_titleBarTabs = nullptr;
++    QHash<QToolBar *, bool> _standardToolBarVisibility;
++    QMetaObject::Connection _titleBarPaletteConnection;
+     KToggleAction *_toggleMenuBarAction;
+     KActionMenu *_newTabMenuAction;
+     KHamburgerMenu *_hamburgerMenu;
+@@ -251,6 +274,7 @@ private:
+     // indicates that we got a command line argument that overwrites showing/hidding
+     std::optional<bool> _windowArgsShowMenuBar;
+     std::optional<bool> _windowArgsShowToolBars;
++    bool _menuBarVisibilityPreference = true;
+ };
+ }
+ 
+diff --git a/src/ViewManager.cpp b/src/ViewManager.cpp
+index 563e5a0319d1f5d954cabedce9d146c46d8e13e8..6e322356a630e9400f482b3f750ed5bd67c2f843 100644
+--- a/src/ViewManager.cpp
++++ b/src/ViewManager.cpp
+@@ -1814,6 +1814,11 @@ void ViewManager::setNavigationVisibility(NavigationVisibility navigationVisibil
+     }
+ }
+ 
++ViewManager::NavigationVisibility ViewManager::navigationVisibility() const
++{
++    return _navigationVisibility;
++}
++
+ void ViewManager::updateTerminalDisplayHistory(TerminalDisplay *terminalDisplay, bool remove)
+ {
+     if (terminalDisplay == nullptr) {
+diff --git a/src/settings/GeneralSettings.cpp b/src/settings/GeneralSettings.cpp
+index ed41a4249068d4478a4d69696ee8a6e647a97d14..7a1788db97a451c6ab970f0ea58a8f561ac1e81e 100644
+--- a/src/settings/GeneralSettings.cpp
++++ b/src/settings/GeneralSettings.cpp
+@@ -6,6 +6,7 @@
+ 
+ // Own
+ #include "GeneralSettings.h"
++#include "KonsoleSettings.h"
+ #include "config-konsole.h"
+ 
+ #include <KMessageBox>
+@@ -16,6 +17,24 @@ GeneralSettings::GeneralSettings(QWidget *aParent)
+     : QWidget(aParent)
+ {
+     setupUi(this);
++    kcfg_RemoveWindowTitleBarAndFrame->hide();
++
++    const auto updateFramelessCheckbox = [this] {
++        const bool tabsInTitleBar = kcfg_TabsInTitleBar->isChecked();
++        framelessModeCheckbox->setEnabled(!tabsInTitleBar);
++        framelessModeCheckbox->setChecked(tabsInTitleBar || kcfg_RemoveWindowTitleBarAndFrame->isChecked());
++    };
++    connect(kcfg_TabsInTitleBar, &QCheckBox::toggled, this, updateFramelessCheckbox);
++    connect(kcfg_RemoveWindowTitleBarAndFrame, &QCheckBox::toggled, this, updateFramelessCheckbox);
++    connect(framelessModeCheckbox, &QCheckBox::toggled, this, [this](bool checked) {
++        if (!kcfg_TabsInTitleBar->isChecked()) {
++            kcfg_RemoveWindowTitleBarAndFrame->setChecked(checked);
++        }
++    });
++    kcfg_TabsInTitleBar->setChecked(KonsoleSettings::tabsInTitleBar());
++    kcfg_RemoveWindowTitleBarAndFrame->setChecked(KonsoleSettings::removeWindowTitleBarAndFrame());
++    updateFramelessCheckbox();
++
+ #if !HAVE_DBUS
+     kcfg_ShowProgressInTaskBar->hide();
+ #endif
+diff --git a/src/settings/GeneralSettings.ui b/src/settings/GeneralSettings.ui
+index d6a13ceba8eba42b85a6c6a42dde0a16d3749adc..1ce7e86a4f101de58928131f3133f698c5179583 100644
+--- a/src/settings/GeneralSettings.ui
++++ b/src/settings/GeneralSettings.ui
+@@ -271,17 +271,30 @@
+       </layout>
+      </item>
+      <item row="3" column="2">
+-      <widget class="QCheckBox" name="kcfg_ShowWindowTitleOnTitleBar">
+-       <property name="sizePolicy">
+-        <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+-         <horstretch>0</horstretch>
+-         <verstretch>0</verstretch>
+-        </sizepolicy>
+-       </property>
+-       <property name="text">
+-        <string>Show window title on the titlebar</string>
++      <layout class="QVBoxLayout">
++       <property name="spacing">
++        <number>6</number>
+        </property>
+-      </widget>
++       <item>
++        <widget class="QCheckBox" name="kcfg_ShowWindowTitleOnTitleBar">
++         <property name="sizePolicy">
++          <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
++           <horstretch>0</horstretch>
++           <verstretch>0</verstretch>
++          </sizepolicy>
++         </property>
++         <property name="text">
++          <string>Show window title on the titlebar</string>
++         </property>
++        </widget>
++       </item>
++       <item>
++        <widget class="QCheckBox" name="kcfg_TabsInTitleBar">
++         <property name="toolTip"><string>Display a compact tab row above the terminal area</string></property>
++         <property name="text"><string>Use experimental tabs in titlebar</string></property>
++        </widget>
++       </item>
++      </layout>
+      </item>
+      <item row="6" column="2">
+       <widget class="QCheckBox" name="kcfg_EnableSecuritySensitiveDBusAPI">
+@@ -290,8 +303,18 @@
+        </property>
+       </widget>
+      </item>
+-     <item row="4" column="2">
++     <item row="20" column="2">
+       <widget class="QCheckBox" name="kcfg_RemoveWindowTitleBarAndFrame">
++       <property name="visible">
++        <bool>false</bool>
++       </property>
++       <property name="text">
++        <string>Remove window titlebar and frame</string>
++       </property>
++      </widget>
++     </item>
++     <item row="4" column="2">
++      <widget class="QCheckBox" name="framelessModeCheckbox">
+        <property name="text">
+         <string>Remove window titlebar and frame</string>
+        </property>
+diff --git a/src/settings/konsole.kcfg b/src/settings/konsole.kcfg
+index 8ddc29b1030984050e5d32ae6ab3d81173b638eb..1d829b6cc76abeb0db35ccc60e14487619b54163 100644
+--- a/src/settings/konsole.kcfg
++++ b/src/settings/konsole.kcfg
+@@ -18,6 +18,11 @@
+       <tooltip>Show window title set by escape sequence on the titlebar</tooltip>
+       <default>false</default>
+     </entry>
++    <entry name="TabsInTitleBar" type="Bool">
++      <label>Show tabs in an experimental titlebar row</label>
++      <tooltip>Display a compact tab row above the terminal area</tooltip>
++      <default>false</default>
++    </entry>
+     <entry name="AllowMenuAccelerators" type="Bool">
+       <label>Enable menu accelerators</label>
+       <tooltip>Allow users to access top menu through Alt+Key combination</tooltip>
+diff --git a/src/terminalDisplay/TerminalDisplay.cpp b/src/terminalDisplay/TerminalDisplay.cpp
+index 8b843347e9e63a1b0759f45fac142b6a5fd48f37..d633b3ebc18abbfa6813475f1c90d69cab9d2427 100644
+--- a/src/terminalDisplay/TerminalDisplay.cpp
++++ b/src/terminalDisplay/TerminalDisplay.cpp
+@@ -439,6 +439,32 @@ void TerminalDisplay::setWallpaper(const ColorSchemeWallpaper::Ptr &p)
+     _wallpaper = p;
+ }
+ 
++void TerminalDisplay::drawTitleBarBackground(QPainter &painter, const QRect &rect) const
++{
++    const bool useOpacity = window() && window()->testAttribute(Qt::WA_TranslucentBackground);
++    static bool loggedDiagnostics = false;
++    const bool logDiagnostics = !loggedDiagnostics && qEnvironmentVariableIsSet("KONSOLE_TITLEBAR_DIAGNOSTICS");
++    if (logDiagnostics) {
++        loggedDiagnostics = true;
++        qInfo().noquote() << "[KonsoleTitlebarPaint] display=" << size() << "rect=" << rect << "wallpaper=" << (!_wallpaper->isNull())
++                          << "wallpaperPath=" << _wallpaper->path() << "wallpaperStyle=" << _wallpaper->style() << "wallpaperOpacity=" << _wallpaper->opacity()
++                          << "terminalBackground=" << _terminalColor->backgroundColor() << "terminalOpacity=" << _terminalColor->opacity()
++                          << "blendColor=" << _terminalColor->blendColor() << "translucentWindow=" << useOpacity;
++    }
++    // The terminal wallpaper is scaled against the terminal viewport. Give the
++    // titlebar the same virtual viewport height so it paints the matching top
++    // band instead of stretching the full wallpaper into a 32px strip.
++    painter.save();
++    const QRect virtualViewport(0, 0, rect.width(), height());
++    painter.setWindow(virtualViewport);
++    painter.setViewport(virtualViewport);
++    if (logDiagnostics) {
++        qInfo().noquote() << "[KonsoleTitlebarPaint] virtualWindow=" << painter.window() << "virtualViewport=" << painter.viewport();
++    }
++    _terminalPainter->drawBackground(painter, rect, _terminalColor->backgroundColor(), useOpacity);
++    painter.restore();
++}
++
+ void TerminalDisplay::scrollScreenWindow(enum ScreenWindow::RelativeScrollMode mode, int amount)
+ {
+     _screenWindow->scrollBy(mode, amount, _scrollBar->scrollFullPage());
+diff --git a/src/terminalDisplay/TerminalDisplay.h b/src/terminalDisplay/TerminalDisplay.h
+index f7900ef8ee0235dc70ab3e7197e78d031aa9c2d1..3571129cbe123613eb51e95a80cdc8ed3a04f81a 100644
+--- a/src/terminalDisplay/TerminalDisplay.h
++++ b/src/terminalDisplay/TerminalDisplay.h
+@@ -13,6 +13,8 @@
+ #include <QPointer>
+ #include <QWidget>
+ 
++class QPainter;
++
+ #include <memory>
+ 
+ // Konsole
+@@ -99,6 +101,7 @@ public:
+ 
+     /** Sets the background picture */
+     void setWallpaper(const ColorSchemeWallpaper::Ptr &p);
++    void drawTitleBarBackground(QPainter &painter, const QRect &rect) const;
+ 
+     /**
+      * Returns the display's filter chain.  When the image for the display is updated,
+diff --git a/src/widgets/DetachableTabBar.h b/src/widgets/DetachableTabBar.h
+index d1d3bc5c1cb44f08f2f38029928b9036758a7770..aba5d39a03ae626e1c85adbdfacfa88e7c8ef548 100644
+--- a/src/widgets/DetachableTabBar.h
++++ b/src/widgets/DetachableTabBar.h
+@@ -10,6 +10,8 @@
+ #include <QCursor>
+ #include <QTabBar>
+ 
++#include "konsoleprivate_export.h"
++
+ #include <optional>
+ 
+ class QColor;
+@@ -24,7 +26,7 @@ struct DetachableTabData {
+     std::optional<int> progress;
+ };
+ 
+-class DetachableTabBar : public QTabBar
++class KONSOLEPRIVATE_EXPORT DetachableTabBar : public QTabBar
+ {
+     Q_OBJECT
+ public:
+diff --git a/src/widgets/ExperimentalTitleBar.cpp b/src/widgets/ExperimentalTitleBar.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..82ad48128dc0bd7edd755d1da6e600a5f080826b
+--- /dev/null
++++ b/src/widgets/ExperimentalTitleBar.cpp
+@@ -0,0 +1,751 @@
++/*
++    SPDX-FileCopyrightText: 2026 KDE Contributors
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#include "ExperimentalTitleBar.h"
++#include "DetachableTabBar.h"
++
++#include <KConfigGroup>
++#include <KLocalizedString>
++#include <KSharedConfig>
++
++#include <QAbstractButton>
++#include <QApplication>
++#include <QBoxLayout>
++#include <QDebug>
++#include <QHBoxLayout>
++#include <QLayout>
++#include <QMenu>
++#include <QMouseEvent>
++#include <QPainter>
++#include <QPainterPath>
++#include <QProxyStyle>
++#include <QResizeEvent>
++#include <QSet>
++#include <QStandardPaths>
++#include <QStyle>
++#include <QSvgRenderer>
++#include <QTabBar>
++#include <QTimer>
++#include <QToolBar>
++#include <QToolButton>
++#include <QWindow>
++
++#include <memory>
++
++using namespace Konsole;
++
++namespace
++{
++constexpr int CaptionButtonWidth = 46;
++constexpr int CaptionButtonHeight = 32;
++constexpr int ButtonGroupSpacing = 8;
++constexpr int MinimumDragSpace = 32;
++constexpr int MinimumTabWidth = 80;
++constexpr int PreferredTabWidth = 200;
++constexpr int CornerRadius = 8;
++constexpr int ResizeMargin = 6;
++
++enum class CaptionKind {
++    Close,
++    Minimize,
++    MaximizeRestore
++};
++enum class ButtonSide {
++    Left,
++    Right
++};
++enum class ButtonCorner {
++    None,
++    TopLeft,
++    TopRight
++};
++
++bool isFrostDecorationActive()
++{
++    const KConfigGroup decoration(KSharedConfig::openConfig(QStringLiteral("kwinrc")), QStringLiteral("org.kde.kdecoration2"));
++    const QString library = decoration.readEntry(QStringLiteral("library"), QString());
++    const QString theme = decoration.readEntry(QStringLiteral("theme"), QString());
++    if (!library.contains(QStringLiteral("aurorae"), Qt::CaseInsensitive) && !theme.startsWith(QStringLiteral("__aurorae__svg__"))) {
++        return false;
++    }
++    const QString name = theme.startsWith(QStringLiteral("__aurorae__svg__")) ? theme.mid(QStringLiteral("__aurorae__svg__").size()) : theme;
++    return name == QStringLiteral("FrostDark") || name == QStringLiteral("FrostDarkLeft") || name == QStringLiteral("FrostLight")
++        || name == QStringLiteral("FrostLightLeft");
++}
++
++QString frostDirectory(bool dark, ButtonSide side)
++{
++    const bool left = side == ButtonSide::Left;
++    if (dark) {
++        return left ? QStringLiteral("FrostDarkLeft") : QStringLiteral("FrostDark");
++    }
++    return left ? QStringLiteral("FrostLightLeft") : QStringLiteral("FrostLight");
++}
++
++QString frostElement(CaptionKind kind, bool maximized)
++{
++    switch (kind) {
++    case CaptionKind::Close:
++        return QStringLiteral("close");
++    case CaptionKind::Minimize:
++        return QStringLiteral("minimize");
++    case CaptionKind::MaximizeRestore:
++        return maximized ? QStringLiteral("restore") : QStringLiteral("maximize");
++    }
++    return {};
++}
++
++QString fallbackIcon(CaptionKind kind, bool maximized)
++{
++    switch (kind) {
++    case CaptionKind::Close:
++        return QStringLiteral("window-close");
++    case CaptionKind::Minimize:
++        return QStringLiteral("window-minimize");
++    case CaptionKind::MaximizeRestore:
++        return maximized ? QStringLiteral("window-restore") : QStringLiteral("window-maximize");
++    }
++    return {};
++}
++
++bool isDarkColor(const QColor &color)
++{
++    return qGray(color.rgb()) < 128;
++}
++
++QColor contrastingTextColor(const QColor &background)
++{
++    return isDarkColor(background) ? QColor(Qt::white) : QColor(Qt::black);
++}
++
++QPainterPath cornerCut(int width, ButtonCorner corner)
++{
++    const int x = corner == ButtonCorner::TopRight ? width - CornerRadius : 0;
++    const int circleX = corner == ButtonCorner::TopRight ? width - 2 * CornerRadius : 0;
++    QPainterPath box;
++    box.addRect(QRectF(x, 0, CornerRadius, CornerRadius));
++    QPainterPath circle;
++    circle.addEllipse(QRectF(circleX, 0, 2 * CornerRadius, 2 * CornerRadius));
++    return box.subtracted(circle);
++}
++
++class CaptionButton final : public QAbstractButton
++{
++public:
++    CaptionButton(CaptionKind kind, QWidget *parent)
++        : QAbstractButton(parent)
++        , m_kind(kind)
++    {
++        setCursor(Qt::ArrowCursor);
++        setFocusPolicy(Qt::NoFocus);
++        setAttribute(Qt::WA_TranslucentBackground);
++        setAttribute(Qt::WA_NoSystemBackground);
++        setFixedSize(CaptionButtonWidth, CaptionButtonHeight);
++        reloadRenderer();
++    }
++
++    void setSide(ButtonSide side)
++    {
++        if (m_side == side) {
++            return;
++        }
++        m_side = side;
++        reloadRenderer();
++    }
++
++    void setCorner(ButtonCorner corner)
++    {
++        m_corner = corner;
++        update();
++    }
++
++    void setMaximized(bool maximized)
++    {
++        if (m_maximized == maximized) {
++            return;
++        }
++        m_maximized = maximized;
++        if (m_kind == CaptionKind::MaximizeRestore) {
++            reloadRenderer();
++        }
++    }
++
++    void setWindowActive(bool active)
++    {
++        if (m_windowActive == active) {
++            return;
++        }
++        m_windowActive = active;
++        update();
++    }
++
++    void setTitlebarBackground(const QColor &color)
++    {
++        m_darkBackground = isDarkColor(color);
++        QPalette buttonPalette = palette();
++        buttonPalette.setColor(QPalette::WindowText, contrastingTextColor(color));
++        setPalette(buttonPalette);
++        reloadRenderer();
++    }
++
++protected:
++    void paintEvent(QPaintEvent *event) override
++    {
++        Q_UNUSED(event)
++        QPainter painter(this);
++        painter.setRenderHint(QPainter::Antialiasing);
++
++        bool rendered = false;
++        if (m_renderer) {
++            const QString state = isDown() ? QStringLiteral("pressed") : (underMouse() ? QStringLiteral("hover") : QStringLiteral("active"));
++            const QString element = m_windowActive
++                ? state + QStringLiteral("-center")
++                : (state == QLatin1String("active") ? QStringLiteral("inactive-center") : state + QStringLiteral("-inactive-center"));
++            if (m_renderer->elementExists(element)) {
++                m_renderer->render(&painter, element, rect());
++                rendered = true;
++            }
++        }
++
++        if (!rendered) {
++            const QColor foreground = palette().color(QPalette::WindowText);
++            if (underMouse() || isDown()) {
++                QColor hover = foreground;
++                hover.setAlpha(isDown() ? 55 : 28);
++                painter.setPen(Qt::NoPen);
++                painter.setBrush(hover);
++                painter.drawRoundedRect(QRectF((width() - 28) / 2.0, (height() - 28) / 2.0, 28, 28), 8, 8);
++            }
++            const QIcon icon = QIcon::fromTheme(fallbackIcon(m_kind, m_maximized));
++            const QRect iconRect = rect().adjusted(width() / 4, height() / 4, -width() / 4, -height() / 4);
++            if (!icon.isNull()) {
++                icon.paint(&painter, iconRect, Qt::AlignCenter, isEnabled() ? QIcon::Normal : QIcon::Disabled);
++            } else {
++                QPen pen(foreground, 1.6, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
++                painter.setPen(pen);
++                const QRectF r = QRectF(iconRect).adjusted(2, 2, -2, -2);
++                if (m_kind == CaptionKind::Close) {
++                    painter.drawLine(r.topLeft(), r.bottomRight());
++                    painter.drawLine(r.topRight(), r.bottomLeft());
++                } else if (m_kind == CaptionKind::Minimize) {
++                    painter.drawLine(QPointF(r.left(), r.bottom()), QPointF(r.right(), r.bottom()));
++                } else {
++                    painter.drawRect(r);
++                }
++            }
++        }
++
++        if (m_corner != ButtonCorner::None) {
++            painter.setRenderHint(QPainter::Antialiasing, false);
++            painter.setCompositionMode(QPainter::CompositionMode_Source);
++            painter.fillPath(cornerCut(width(), m_corner), Qt::transparent);
++        }
++    }
++
++private:
++    void reloadRenderer()
++    {
++        m_renderer.reset();
++        if (isFrostDecorationActive()) {
++            const QString path = QStandardPaths::locate(
++                QStandardPaths::GenericDataLocation,
++                QStringLiteral("aurorae/themes/%1/%2.svg").arg(frostDirectory(m_darkBackground, m_side), frostElement(m_kind, m_maximized)));
++            if (!path.isEmpty()) {
++                auto renderer = std::make_unique<QSvgRenderer>(path);
++                if (renderer->isValid()) {
++                    m_renderer = std::move(renderer);
++                }
++            }
++        }
++        update();
++    }
++
++    CaptionKind m_kind;
++    ButtonSide m_side = ButtonSide::Left;
++    ButtonCorner m_corner = ButtonCorner::None;
++    bool m_maximized = false;
++    bool m_windowActive = true;
++    bool m_darkBackground = true;
++    std::unique_ptr<QSvgRenderer> m_renderer;
++};
++
++class CompactTitleBarTabBar final : public DetachableTabBar
++{
++public:
++    explicit CompactTitleBarTabBar(QWidget *parent)
++        : DetachableTabBar(parent)
++    {
++        setFocusPolicy(Qt::NoFocus);
++        setMovable(true);
++        setChangeCurrentOnDrag(true);
++    }
++
++    void setTitleBarTabWidth(int width)
++    {
++        if (m_titleBarTabWidth == width) {
++            return;
++        }
++        m_titleBarTabWidth = width;
++        setExpanding(true);
++        updateGeometry();
++    }
++
++    QSize tabSizeHint(int index) const override
++    {
++        QSize size = QTabBar::tabSizeHint(index);
++        size.setWidth(m_titleBarTabWidth > 0 ? m_titleBarTabWidth : PreferredTabWidth);
++        return size;
++    }
++
++    QSize minimumSizeHint() const override
++    {
++        QSize size = QTabBar::minimumSizeHint();
++        size.setWidth(0);
++        return size;
++    }
++
++private:
++    int m_titleBarTabWidth = PreferredTabWidth;
++};
++
++QList<CaptionButton *> buttonsForOrder(const QString &order, ButtonSide side, const QHash<CaptionKind, CaptionButton *> &buttons, QSet<CaptionButton *> &placed)
++{
++    QList<CaptionButton *> result;
++    for (const QChar code : order) {
++        CaptionButton *button = nullptr;
++        if (code == QLatin1Char('X')) {
++            button = buttons.value(CaptionKind::Close);
++        } else if (code == QLatin1Char('I')) {
++            button = buttons.value(CaptionKind::Minimize);
++        } else if (code == QLatin1Char('A')) {
++            button = buttons.value(CaptionKind::MaximizeRestore);
++        }
++        if (button && !placed.contains(button)) {
++            placed.insert(button);
++            button->setSide(side);
++            result.append(button);
++        }
++    }
++    return result;
++}
++}
++
++class ExperimentalTitleBar::Private
++{
++public:
++    CaptionButton *close = nullptr;
++    CaptionButton *minimize = nullptr;
++    CaptionButton *maximize = nullptr;
++    CompactTitleBarTabBar *tabs = nullptr;
++    QToolButton *overflowButton = nullptr;
++    QMenu *overflowMenu = nullptr;
++    QHBoxLayout *layout = nullptr;
++    QSpacerItem *dragSpacer = nullptr;
++    QList<CaptionButton *> leftButtons;
++    QList<CaptionButton *> rightButtons;
++    QTimer *diagnosticTimer = nullptr;
++    int authoritativeTabCount = 0;
++    int authoritativeCurrentIndex = -1;
++    QColor background = QColor(40, 40, 40);
++    std::function<void(QPainter &, const QRect &)> backgroundPainter;
++    qreal opacity = 1.0;
++    bool backgroundInitialized = false;
++    int captionWidth = 0;
++    int sideSpacing = 0;
++};
++
++ExperimentalTitleBar::ExperimentalTitleBar(QWidget *parent)
++    : QWidget(parent)
++    , d(new Private)
++{
++    setObjectName(QStringLiteral("experimentalTitleBar"));
++    setFixedHeight(CaptionButtonHeight);
++    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
++    setMouseTracking(true);
++    setAttribute(Qt::WA_TranslucentBackground);
++    setAttribute(Qt::WA_NoSystemBackground);
++
++    auto *layout = new QHBoxLayout(this);
++    d->layout = layout;
++    layout->setContentsMargins(0, 0, 0, 0);
++    layout->setSpacing(0);
++
++    d->close = new CaptionButton(CaptionKind::Close, this);
++    d->minimize = new CaptionButton(CaptionKind::Minimize, this);
++    d->maximize = new CaptionButton(CaptionKind::MaximizeRestore, this);
++    d->close->setObjectName(QStringLiteral("captionClose"));
++    d->minimize->setObjectName(QStringLiteral("captionMinimize"));
++    d->maximize->setObjectName(QStringLiteral("captionMaximizeRestore"));
++    const QHash<CaptionKind, CaptionButton *> buttons{{CaptionKind::Close, d->close},
++                                                      {CaptionKind::Minimize, d->minimize},
++                                                      {CaptionKind::MaximizeRestore, d->maximize}};
++
++    const KConfigGroup decoration(KSharedConfig::openConfig(QStringLiteral("kwinrc")), QStringLiteral("org.kde.kdecoration2"));
++    QString leftOrder = decoration.readEntry(QStringLiteral("ButtonsOnLeft"), QString());
++    QString rightOrder = decoration.readEntry(QStringLiteral("ButtonsOnRight"), QString());
++    if (!decoration.hasKey(QStringLiteral("ButtonsOnLeft")) && !decoration.hasKey(QStringLiteral("ButtonsOnRight"))) {
++        rightOrder = QStringLiteral("IAX");
++    }
++
++    QSet<CaptionButton *> placed;
++    const auto leftButtons = buttonsForOrder(leftOrder, ButtonSide::Left, buttons, placed);
++    const auto rightButtons = buttonsForOrder(rightOrder, ButtonSide::Right, buttons, placed);
++    d->leftButtons = leftButtons;
++    d->rightButtons = rightButtons;
++    for (CaptionButton *button : {d->close, d->minimize, d->maximize}) {
++        button->setVisible(placed.contains(button));
++    }
++    if (!leftButtons.isEmpty()) {
++        leftButtons.first()->setCorner(ButtonCorner::TopLeft);
++    }
++    if (!rightButtons.isEmpty()) {
++        rightButtons.last()->setCorner(ButtonCorner::TopRight);
++    }
++    d->captionWidth = CaptionButtonWidth * placed.size();
++    d->sideSpacing = (leftButtons.isEmpty() ? 0 : ButtonGroupSpacing) + (rightButtons.isEmpty() ? 0 : ButtonGroupSpacing);
++
++    for (CaptionButton *button : leftButtons) {
++        layout->addWidget(button);
++    }
++    if (!leftButtons.isEmpty()) {
++        layout->addSpacing(ButtonGroupSpacing);
++    }
++
++    d->tabs = new CompactTitleBarTabBar(this);
++    d->tabs->setObjectName(QStringLiteral("experimentalTitleBarTabs"));
++    d->tabs->setExpanding(true);
++    d->tabs->setUsesScrollButtons(false);
++    d->tabs->setDrawBase(false);
++    d->tabs->setElideMode(Qt::ElideRight);
++    d->tabs->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
++    layout->addWidget(d->tabs);
++    d->overflowButton = new QToolButton(this);
++    d->overflowButton->setObjectName(QStringLiteral("experimentalTitleBarOverflow"));
++    d->overflowButton->setText(QStringLiteral("\u25be"));
++    d->overflowButton->setToolTip(i18nc("@info:tooltip", "All Tabs"));
++    d->overflowButton->setAutoRaise(true);
++    d->overflowButton->setPopupMode(QToolButton::InstantPopup);
++    d->overflowMenu = new QMenu(d->overflowButton);
++    d->overflowButton->setMenu(d->overflowMenu);
++    d->overflowButton->hide();
++    layout->addWidget(d->overflowButton);
++    connect(d->overflowMenu, &QMenu::aboutToShow, this, [this] {
++        d->overflowMenu->clear();
++        for (int i = 0; i < d->tabs->count(); ++i) {
++            QString text = d->tabs->tabText(i);
++            text.replace(QLatin1Char('&'), QStringLiteral("&&"));
++            QAction *action = d->overflowMenu->addAction(d->tabs->tabIcon(i), text);
++            action->setCheckable(true);
++            action->setChecked(i == d->tabs->currentIndex());
++            connect(action, &QAction::triggered, this, [this, i] {
++                if (i >= 0 && i < d->tabs->count()) {
++                    d->tabs->setCurrentIndex(i);
++                }
++            });
++        }
++    });
++    d->dragSpacer = new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum);
++    layout->addItem(d->dragSpacer);
++
++    if (!rightButtons.isEmpty()) {
++        layout->addSpacing(ButtonGroupSpacing);
++    }
++    for (CaptionButton *button : rightButtons) {
++        layout->addWidget(button);
++    }
++
++    connect(d->close, &QAbstractButton::clicked, this, [this] {
++        window()->close();
++    });
++    connect(d->minimize, &QAbstractButton::clicked, this, [this] {
++        window()->showMinimized();
++    });
++    connect(d->maximize, &QAbstractButton::clicked, this, [this] {
++        if (window()->isMaximized()) {
++            window()->showNormal();
++        } else {
++            window()->showMaximized();
++        }
++    });
++    d->diagnosticTimer = new QTimer(this);
++    d->diagnosticTimer->setSingleShot(true);
++    d->diagnosticTimer->setInterval(100);
++    connect(d->diagnosticTimer, &QTimer::timeout, this, [this] {
++        if (!qEnvironmentVariableIsSet("KONSOLE_TITLEBAR_DIAGNOSTICS")) {
++            return;
++        }
++        qInfo().noquote() << "[KonsoleTitlebar] authoritative tabs/current=" << d->authoritativeTabCount << d->authoritativeCurrentIndex
++                          << "mirror tabs/current=" << d->tabs->count() << d->tabs->currentIndex();
++        auto logWidget = [this](QWidget *widget, const QString &label) {
++            if (!widget) {
++                qInfo().noquote() << "[KonsoleTitlebar]" << label << "<null>";
++                return;
++            }
++            const QPoint inTitleBar = widget == this ? QPoint() : mapFromGlobal(widget->mapToGlobal(QPoint()));
++            qInfo().noquote() << "[KonsoleTitlebar]" << label << "class=" << widget->metaObject()->className() << "name=" << widget->objectName()
++                              << "parent=" << (widget->parentWidget() ? widget->parentWidget()->objectName() : QStringLiteral("<none>"))
++                              << "geometry=" << widget->geometry() << "titlebarPos=" << inTitleBar << "visible=" << widget->isVisible()
++                              << "min=" << widget->minimumSize() << "minHint=" << widget->minimumSizeHint() << "hint=" << widget->sizeHint()
++                              << "max=" << widget->maximumSize() << "policy=" << widget->sizePolicy().horizontalPolicy() << '/'
++                              << widget->sizePolicy().verticalPolicy() << "autoFill=" << widget->autoFillBackground()
++                              << "noSystemBg=" << widget->testAttribute(Qt::WA_NoSystemBackground)
++                              << "translucent=" << widget->testAttribute(Qt::WA_TranslucentBackground) << "styleSheet=" << widget->styleSheet();
++            if (QLayout *widgetLayout = widget->layout()) {
++                qInfo().noquote() << "[KonsoleTitlebar]" << label << "layout=" << widgetLayout->metaObject()->className()
++                                  << "geometry=" << widgetLayout->geometry() << "count=" << widgetLayout->count()
++                                  << "margins=" << widgetLayout->contentsMargins() << "spacing=" << widgetLayout->spacing();
++                for (int i = 0; i < widgetLayout->count(); ++i) {
++                    QLayoutItem *item = widgetLayout->itemAt(i);
++                    QWidget *child = item ? item->widget() : nullptr;
++                    const auto *boxLayout = qobject_cast<const QBoxLayout *>(widgetLayout);
++                    qInfo().noquote() << "[KonsoleTitlebar]" << label << "layoutItem=" << i << "stretch=" << (boxLayout ? boxLayout->stretch(i) : -1)
++                                      << "itemGeometry=" << (item ? item->geometry() : QRect())
++                                      << "child=" << (child ? child->objectName() : QStringLiteral("<spacer/layout>"));
++                }
++            }
++        };
++
++        logWidget(this, QStringLiteral("titlebar"));
++        logWidget(d->tabs, QStringLiteral("tabBar"));
++        logWidget(d->overflowButton, QStringLiteral("overflowButton"));
++        for (CaptionButton *button : {d->close, d->minimize, d->maximize}) {
++            logWidget(button, QStringLiteral("captionButton"));
++        }
++        QRect leftGroup;
++        QRect rightGroup;
++        for (CaptionButton *button : d->leftButtons) {
++            leftGroup |= button->geometry();
++        }
++        for (CaptionButton *button : d->rightButtons) {
++            rightGroup |= button->geometry();
++        }
++        qInfo().noquote() << "[KonsoleTitlebar] caption groups left=" << leftGroup << "right=" << rightGroup;
++
++        QRegion occupied;
++        for (QWidget *child : findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
++            if (!child->isVisible() || child->width() <= 0 || child->height() <= 0) {
++                continue;
++            }
++            const QRect childRect(child->pos(), child->size());
++            const QRegion overlap = occupied.intersected(childRect);
++            if (!overlap.isEmpty()) {
++                qInfo().noquote() << "[KonsoleTitlebar] overlapping visible child=" << child->objectName() << "geometry=" << childRect
++                                  << "overlap=" << overlap.boundingRect();
++            }
++            occupied += childRect;
++        }
++
++        for (int i = 0; i < d->tabs->count(); ++i) {
++            const QRect tabRect = d->tabs->tabRect(i);
++            qInfo().noquote() << "[KonsoleTitlebar] tab=" << i << "visible=" << d->tabs->isTabVisible(i) << "text=" << d->tabs->tabText(i)
++                              << "barRect=" << tabRect << "titlebarRect=" << QRect(d->tabs->mapTo(this, tabRect.topLeft()), tabRect.size());
++            for (QTabBar::ButtonPosition side : {QTabBar::LeftSide, QTabBar::RightSide}) {
++                if (QWidget *button = d->tabs->tabButton(i, side)) {
++                    qInfo().noquote() << "[KonsoleTitlebar] tabButton=" << i << "side=" << side << "visible=" << button->isVisible()
++                                      << "barRect=" << QRect(d->tabs->mapFromGlobal(button->mapToGlobal(QPoint())), button->size());
++                }
++            }
++        }
++        qInfo().noquote() << "[KonsoleTitlebar] tabBarDrawBase=" << d->tabs->drawBase() << "usesScrollButtons=" << d->tabs->usesScrollButtons()
++                          << "shape=" << d->tabs->shape() << "elideMode=" << d->tabs->elideMode();
++        auto *proxyStyle = qobject_cast<QProxyStyle *>(d->tabs->style());
++        qInfo().noquote() << "[KonsoleTitlebar] style=" << d->tabs->style()->metaObject()->className() << "styleName=" << d->tabs->style()->objectName()
++                          << "baseStyle=" << (proxyStyle && proxyStyle->baseStyle() ? proxyStyle->baseStyle()->metaObject()->className() : "<not-proxy>")
++                          << "tabSizeHint=" << (d->tabs->count() > 0 ? d->tabs->tabSizeHint(0) : QSize())
++                          << "paletteWindow=" << d->tabs->palette().color(QPalette::Window) << "paletteBase=" << d->tabs->palette().color(QPalette::Base)
++                          << "paletteButton=" << d->tabs->palette().color(QPalette::Button);
++
++        for (QWidget *ancestor = parentWidget(); ancestor; ancestor = ancestor->parentWidget()) {
++            logWidget(ancestor, QStringLiteral("ancestor"));
++            if (ancestor->isWindow()) {
++                for (QToolBar *toolbar : ancestor->findChildren<QToolBar *>()) {
++                    logWidget(toolbar, QStringLiteral("toolbar"));
++                    if (toolbar->toggleViewAction()) {
++                        qInfo().noquote() << "[KonsoleTitlebar] toolbarAction=" << toolbar->toggleViewAction()->text()
++                                          << "checked=" << toolbar->toggleViewAction()->isChecked();
++                    }
++                }
++                break;
++            }
++        }
++    });
++
++    setWindowBackground(d->background);
++    updateTabWidth();
++}
++
++ExperimentalTitleBar::~ExperimentalTitleBar()
++{
++    delete d;
++}
++
++QTabBar *ExperimentalTitleBar::tabBar() const
++{
++    return d->tabs;
++}
++
++void ExperimentalTitleBar::setTabsVisible(bool visible)
++{
++    d->tabs->setVisible(visible);
++    updateTabWidth();
++}
++
++void ExperimentalTitleBar::setCloseTabOptions(bool closeButtonPerTab, bool closeButtonOnBar)
++{
++    Q_UNUSED(closeButtonOnBar)
++    d->tabs->setTabsClosable(closeButtonPerTab);
++}
++
++void ExperimentalTitleBar::refreshTabWidth()
++{
++    updateTabWidth();
++}
++
++void ExperimentalTitleBar::scheduleLayoutDiagnostics(int authoritativeTabCount, int authoritativeCurrentIndex)
++{
++    d->authoritativeTabCount = authoritativeTabCount;
++    d->authoritativeCurrentIndex = authoritativeCurrentIndex;
++    if (qEnvironmentVariableIsSet("KONSOLE_TITLEBAR_DIAGNOSTICS")) {
++        d->diagnosticTimer->start();
++    }
++}
++
++void ExperimentalTitleBar::setMaximized(bool maximized)
++{
++    d->maximize->setMaximized(maximized);
++}
++
++void ExperimentalTitleBar::setWindowActive(bool active)
++{
++    d->close->setWindowActive(active);
++    d->minimize->setWindowActive(active);
++    d->maximize->setWindowActive(active);
++}
++
++void ExperimentalTitleBar::setWindowBackground(const QColor &color)
++{
++    setWindowBackground(color, 1.0);
++}
++
++void ExperimentalTitleBar::setWindowBackground(const QColor &color, qreal opacity)
++{
++    if (!color.isValid()) {
++        return;
++    }
++    const bool opacityChanged = !qFuzzyCompare(d->opacity, opacity);
++    if (d->backgroundInitialized && d->background == color && !opacityChanged) {
++        return;
++    }
++    d->background = color;
++    d->opacity = opacity;
++    d->backgroundInitialized = true;
++
++    // Let the active Qt/Kvantum style paint tab shape, outline, hover and close
++    // button details, as it does for Dolphin's QTabBar. The terminal palette is
++    // used only for the titlebar background and caption-button contrast.
++    for (CaptionButton *button : {d->close, d->minimize, d->maximize}) {
++        button->setTitlebarBackground(color);
++    }
++    update();
++}
++
++void ExperimentalTitleBar::setBackgroundPainter(std::function<void(QPainter &, const QRect &)> painter)
++{
++    d->backgroundPainter = std::move(painter);
++    update();
++}
++
++void ExperimentalTitleBar::paintEvent(QPaintEvent *event)
++{
++    Q_UNUSED(event)
++    QPainter painter(this);
++    if (d->backgroundPainter) {
++        d->backgroundPainter(painter, rect());
++        return;
++    }
++    painter.setCompositionMode(QPainter::CompositionMode_Source);
++    QColor background = d->background;
++    background.setAlphaF(d->opacity);
++    painter.fillRect(rect(), background);
++}
++
++void ExperimentalTitleBar::resizeEvent(QResizeEvent *event)
++{
++    QWidget::resizeEvent(event);
++    updateTabWidth();
++    scheduleLayoutDiagnostics(d->authoritativeTabCount, d->authoritativeCurrentIndex);
++}
++
++void ExperimentalTitleBar::updateTabWidth()
++{
++    const int dragSpace = MinimumDragSpace;
++    const bool tabsEnabled = !d->tabs->isHidden();
++    const int count = d->tabs->count();
++    const int fixedWidth = d->captionWidth + d->sideSpacing + dragSpace;
++    const int maximumSpace = qMax(0, width() - fixedWidth);
++    const bool overflow = tabsEnabled && count > 0 && count * MinimumTabWidth > maximumSpace;
++    d->overflowButton->setVisible(overflow);
++    const int tabSpace = qMax(0, maximumSpace - (overflow ? d->overflowButton->width() : 0));
++    const int visibleSlots = count == 0 ? 0 : (overflow ? qMax(1, tabSpace / MinimumTabWidth) : count);
++    const int tabWidth = visibleSlots > 0 ? qMin(PreferredTabWidth, qMax(MinimumTabWidth, tabSpace / visibleSlots)) : PreferredTabWidth;
++    const int requested = visibleSlots * tabWidth;
++    const int minimumTabWidth = tabsEnabled && count > 0 ? MinimumTabWidth : 0;
++    setMinimumWidth(fixedWidth + minimumTabWidth + (overflow ? d->overflowButton->width() : 0));
++    d->tabs->setTitleBarTabWidth(tabWidth);
++    d->tabs->setMinimumWidth(minimumTabWidth);
++    d->tabs->setMaximumWidth(count > 0 ? qMax(minimumTabWidth, qMin(tabSpace, requested)) : 0);
++
++    const int currentIndex = d->tabs->currentIndex();
++    const int firstVisibleCount = overflow && currentIndex >= visibleSlots ? qMax(0, visibleSlots - 1) : visibleSlots;
++    for (int i = 0; i < count; ++i) {
++        const bool visible = i < firstVisibleCount || (overflow && i == currentIndex);
++        d->tabs->setTabVisible(i, !overflow || visible);
++    }
++}
++
++void ExperimentalTitleBar::mousePressEvent(QMouseEvent *event)
++{
++    if (event->button() != Qt::LeftButton) {
++        QWidget::mousePressEvent(event);
++        return;
++    }
++    QWindow *handle = window()->windowHandle();
++    if (!handle) {
++        return;
++    }
++    if (!window()->isMaximized() && event->position().y() <= ResizeMargin) {
++        Qt::Edges edges = Qt::TopEdge;
++        if (event->position().x() <= ResizeMargin) {
++            edges |= Qt::LeftEdge;
++        } else if (event->position().x() >= width() - ResizeMargin) {
++            edges |= Qt::RightEdge;
++        }
++        handle->startSystemResize(edges);
++    } else {
++        handle->startSystemMove();
++    }
++}
++
++void ExperimentalTitleBar::mouseDoubleClickEvent(QMouseEvent *event)
++{
++    if (event->button() == Qt::LeftButton) {
++        if (window()->isMaximized()) {
++            window()->showNormal();
++        } else {
++            window()->showMaximized();
++        }
++        return;
++    }
++    QWidget::mouseDoubleClickEvent(event);
++}
++
++void ExperimentalTitleBar::mouseMoveEvent(QMouseEvent *event)
++{
++    if (!window()->isMaximized() && event->position().y() <= ResizeMargin) {
++        setCursor(Qt::SizeVerCursor);
++    } else {
++        unsetCursor();
++    }
++}
+diff --git a/src/widgets/ExperimentalTitleBar.h b/src/widgets/ExperimentalTitleBar.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..94e78793d3165dabc62e1c3a473e12914ed26b51
+--- /dev/null
++++ b/src/widgets/ExperimentalTitleBar.h
+@@ -0,0 +1,50 @@
++/*
++    SPDX-FileCopyrightText: 2026 KDE Contributors
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#pragma once
++
++#include <QColor>
++#include <QWidget>
++
++#include <functional>
++
++class QTabBar;
++class QPainter;
++
++namespace Konsole
++{
++class ExperimentalTitleBar final : public QWidget
++{
++    Q_OBJECT
++
++public:
++    explicit ExperimentalTitleBar(QWidget *parent = nullptr);
++    ~ExperimentalTitleBar() override;
++
++    QTabBar *tabBar() const;
++    void setTabsVisible(bool visible);
++    void setCloseTabOptions(bool closeButtonPerTab, bool closeButtonOnBar);
++    void refreshTabWidth();
++    void scheduleLayoutDiagnostics(int authoritativeTabCount, int authoritativeCurrentIndex);
++    void setMaximized(bool maximized);
++    void setWindowActive(bool active);
++    void setWindowBackground(const QColor &color);
++    void setWindowBackground(const QColor &color, qreal opacity);
++    void setBackgroundPainter(std::function<void(QPainter &, const QRect &)> painter);
++
++protected:
++    void paintEvent(QPaintEvent *event) override;
++    void resizeEvent(QResizeEvent *event) override;
++    void mousePressEvent(QMouseEvent *event) override;
++    void mouseDoubleClickEvent(QMouseEvent *event) override;
++    void mouseMoveEvent(QMouseEvent *event) override;
++
++private:
++    void updateTabWidth();
++
++    class Private;
++    Private *d;
++};
++}
+diff --git a/src/widgets/ExperimentalTitleBarController.cpp b/src/widgets/ExperimentalTitleBarController.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148499c8bdf
+--- /dev/null
++++ b/src/widgets/ExperimentalTitleBarController.cpp
+@@ -0,0 +1,295 @@
++/*
++    SPDX-FileCopyrightText: 2026 KDE Contributors
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#include "ExperimentalTitleBarController.h"
++
++#include "ExperimentalTitleBar.h"
++
++#include <KWindowEffects>
++
++#include <QApplication>
++#include <QEvent>
++#include <QMouseEvent>
++#include <QPainter>
++#include <QPainterPath>
++#include <QTimer>
++#include <QWidget>
++#include <QWindow>
++
++using namespace Konsole;
++
++namespace
++{
++constexpr int ResizeMargin = 6;
++constexpr int CornerRadius = 8;
++
++Qt::Edges resizeEdgesAt(const QPoint &point, const QSize &size)
++{
++    Qt::Edges edges;
++    if (point.x() <= ResizeMargin) {
++        edges |= Qt::LeftEdge;
++    } else if (point.x() >= size.width() - ResizeMargin) {
++        edges |= Qt::RightEdge;
++    }
++    if (point.y() >= size.height() - ResizeMargin) {
++        edges |= Qt::BottomEdge;
++    }
++    return edges;
++}
++
++Qt::CursorShape cursorForEdges(Qt::Edges edges)
++{
++    if ((edges & Qt::LeftEdge) && (edges & Qt::BottomEdge)) {
++        return Qt::SizeBDiagCursor;
++    }
++    if ((edges & Qt::RightEdge) && (edges & Qt::BottomEdge)) {
++        return Qt::SizeFDiagCursor;
++    }
++    if (edges & (Qt::LeftEdge | Qt::RightEdge)) {
++        return Qt::SizeHorCursor;
++    }
++    if (edges & Qt::BottomEdge) {
++        return Qt::SizeVerCursor;
++    }
++    return Qt::ArrowCursor;
++}
++
++QPainterPath excludedTopCorners(const QSize &size)
++{
++    const QRectF boxes[] = {QRectF(0, 0, CornerRadius, CornerRadius), QRectF(size.width() - CornerRadius, 0, CornerRadius, CornerRadius)};
++    const QRectF circles[] = {QRectF(0, 0, 2 * CornerRadius, 2 * CornerRadius), QRectF(size.width() - 2 * CornerRadius, 0, 2 * CornerRadius, 2 * CornerRadius)};
++    QPainterPath excluded;
++    for (int i = 0; i < 2; ++i) {
++        QPainterPath box;
++        box.addRect(boxes[i]);
++        QPainterPath circle;
++        circle.addEllipse(circles[i]);
++        excluded.addPath(box.subtracted(circle));
++    }
++    return excluded;
++}
++
++QRegion blurRegion(const QRect &rect, bool rounded)
++{
++    if (!rounded) {
++        return QRegion(rect);
++    }
++    QPainterPath full;
++    full.addRect(rect);
++    const QPainterPath kept = full.subtracted(excludedTopCorners(rect.size()));
++    return QRegion(kept.toFillPolygon().toPolygon());
++}
++
++class TitleBarCornerMask final : public QWidget
++{
++public:
++    explicit TitleBarCornerMask(QWidget *parent)
++        : QWidget(parent)
++    {
++        setAttribute(Qt::WA_TransparentForMouseEvents);
++        setAttribute(Qt::WA_TranslucentBackground);
++        setAttribute(Qt::WA_NoSystemBackground);
++        setAttribute(Qt::WA_AlwaysStackOnTop);
++    }
++
++    void setRounded(bool rounded)
++    {
++        if (m_rounded == rounded) {
++            return;
++        }
++        m_rounded = rounded;
++        update();
++    }
++
++protected:
++    void paintEvent(QPaintEvent *event) override
++    {
++        Q_UNUSED(event)
++        if (!m_rounded) {
++            return;
++        }
++        QPainter painter(this);
++        painter.setRenderHint(QPainter::Antialiasing, false);
++        painter.setCompositionMode(QPainter::CompositionMode_Source);
++        painter.fillPath(excludedTopCorners(size()), Qt::transparent);
++    }
++
++private:
++    bool m_rounded = true;
++};
++}
++
++ExperimentalTitleBarController::ExperimentalTitleBarController(QWidget *window, ExperimentalTitleBar *titleBar)
++    : QObject(window)
++    , m_window(window)
++    , m_titleBar(titleBar)
++    , m_maskUpdateTimer(new QTimer(this))
++{
++    window->setMouseTracking(true);
++    m_maskUpdateTimer->setSingleShot(true);
++    m_maskUpdateTimer->setInterval(80);
++    connect(m_maskUpdateTimer, &QTimer::timeout, this, &ExperimentalTitleBarController::updateMask);
++}
++
++ExperimentalTitleBarController::~ExperimentalTitleBarController()
++{
++    if (m_filterInstalled) {
++        qApp->removeEventFilter(this);
++    }
++    if (m_window && m_window->windowHandle()) {
++        KWindowEffects::enableBlurBehind(m_window->windowHandle(), false);
++    }
++}
++
++void ExperimentalTitleBarController::setEnabled(bool enabled)
++{
++    m_enabled = enabled;
++    if (enabled && !m_filterInstalled) {
++        qApp->installEventFilter(this);
++        m_filterInstalled = true;
++    } else if (!enabled && m_filterInstalled) {
++        qApp->removeEventFilter(this);
++        m_filterInstalled = false;
++    }
++    if (!enabled) {
++        clearCursorOverride();
++        if (m_cornerMask) {
++            m_cornerMask->hide();
++        }
++    } else {
++        scheduleMaskUpdate();
++    }
++    updateBlurRegion();
++}
++
++void ExperimentalTitleBarController::setBlurEnabled(bool enabled)
++{
++    m_blurEnabled = enabled;
++    updateBlurRegion();
++}
++
++void ExperimentalTitleBarController::scheduleMaskUpdate()
++{
++    if (m_enabled) {
++        m_maskUpdateTimer->start();
++    }
++}
++
++void ExperimentalTitleBarController::updateMask()
++{
++    if (!m_enabled || !m_window || !m_window->isVisible()) {
++        return;
++    }
++    if (!m_window->windowHandle()) {
++        QTimer::singleShot(50, this, &ExperimentalTitleBarController::updateMask);
++        return;
++    }
++    if (!m_cornerMask) {
++        m_cornerMask = new TitleBarCornerMask(m_window);
++    }
++    const bool rounded = !m_window->isMaximized() && !m_window->isFullScreen();
++    m_cornerMask->setGeometry(m_window->rect());
++    static_cast<TitleBarCornerMask *>(m_cornerMask.data())->setRounded(rounded);
++    m_cornerMask->show();
++    m_cornerMask->raise();
++    m_titleBar->setMaximized(m_window->isMaximized());
++    m_titleBar->setWindowActive(m_window->isActiveWindow());
++    updateBlurRegion();
++}
++
++void ExperimentalTitleBarController::updateBlurRegion()
++{
++    if (!m_window || !m_window->windowHandle()) {
++        return;
++    }
++    const bool enabled = m_blurEnabled && m_window->testAttribute(Qt::WA_TranslucentBackground);
++    const bool rounded = m_enabled && !m_window->isMaximized() && !m_window->isFullScreen();
++    KWindowEffects::enableBlurBehind(m_window->windowHandle(), enabled, enabled ? blurRegion(m_window->rect(), rounded) : QRegion());
++}
++
++void ExperimentalTitleBarController::clearCursorOverride()
++{
++    if (m_cursorWidget) {
++        m_cursorWidget->unsetCursor();
++        m_cursorWidget = nullptr;
++    }
++}
++
++void ExperimentalTitleBarController::updateCursor(QWidget *widget, const QPoint &position)
++{
++    const Qt::Edges edges = m_window->isMaximized() || m_window->isFullScreen() ? Qt::Edges() : resizeEdgesAt(position, m_window->size());
++    if (!edges) {
++        clearCursorOverride();
++        return;
++    }
++    if (m_cursorWidget && m_cursorWidget != widget) {
++        clearCursorOverride();
++    }
++    m_cursorWidget = widget;
++    widget->setCursor(cursorForEdges(edges));
++}
++
++bool ExperimentalTitleBarController::eventFilter(QObject *watched, QEvent *event)
++{
++    if (!m_window) {
++        return false;
++    }
++    if (watched == m_window) {
++        switch (event->type()) {
++        case QEvent::Show:
++            scheduleMaskUpdate();
++            updateBlurRegion();
++            break;
++        case QEvent::Resize:
++            scheduleMaskUpdate();
++            break;
++        case QEvent::WindowStateChange:
++            if (m_titleBar) {
++                m_titleBar->setMaximized(m_window->isMaximized());
++            }
++            scheduleMaskUpdate();
++            break;
++        case QEvent::ActivationChange:
++            if (m_titleBar) {
++                m_titleBar->setWindowActive(m_window->isActiveWindow());
++            }
++            break;
++        default:
++            break;
++        }
++        return false;
++    }
++
++    if (!m_enabled || m_window->isMaximized() || m_window->isFullScreen()) {
++        return false;
++    }
++    auto *widget = qobject_cast<QWidget *>(watched);
++    if (!widget || widget->window() != m_window) {
++        return false;
++    }
++    if (m_titleBar && (widget == m_titleBar || m_titleBar->isAncestorOf(widget))) {
++        return false;
++    }
++
++    if (event->type() == QEvent::MouseMove) {
++        auto *mouseEvent = static_cast<QMouseEvent *>(event);
++        const QPoint position = m_window->mapFromGlobal(mouseEvent->globalPosition().toPoint());
++        updateCursor(widget, position);
++    } else if (event->type() == QEvent::Leave && m_cursorWidget == widget) {
++        clearCursorOverride();
++    } else if (event->type() == QEvent::MouseButtonPress) {
++        auto *mouseEvent = static_cast<QMouseEvent *>(event);
++        if (mouseEvent->button() != Qt::LeftButton) {
++            return false;
++        }
++        const QPoint position = m_window->mapFromGlobal(mouseEvent->globalPosition().toPoint());
++        const Qt::Edges edges = resizeEdgesAt(position, m_window->size());
++        if (edges && m_window->windowHandle()) {
++            m_window->windowHandle()->startSystemResize(edges);
++            return true;
++        }
++    }
++    return false;
++}
+diff --git a/src/widgets/ExperimentalTitleBarController.h b/src/widgets/ExperimentalTitleBarController.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..368ff04c64e798cc1664357c573a10cbd92e1e6a
+--- /dev/null
++++ b/src/widgets/ExperimentalTitleBarController.h
+@@ -0,0 +1,48 @@
++/*
++    SPDX-FileCopyrightText: 2026 KDE Contributors
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#pragma once
++
++#include <QObject>
++#include <QPointer>
++
++class QTimer;
++class QWidget;
++
++namespace Konsole
++{
++class ExperimentalTitleBar;
++
++class ExperimentalTitleBarController final : public QObject
++{
++    Q_OBJECT
++
++public:
++    ExperimentalTitleBarController(QWidget *window, ExperimentalTitleBar *titleBar);
++    ~ExperimentalTitleBarController() override;
++
++    void setEnabled(bool enabled);
++    void setBlurEnabled(bool enabled);
++
++protected:
++    bool eventFilter(QObject *watched, QEvent *event) override;
++
++private:
++    void scheduleMaskUpdate();
++    void updateMask();
++    void updateBlurRegion();
++    void updateCursor(QWidget *widget, const QPoint &position);
++    void clearCursorOverride();
++
++    QPointer<QWidget> m_window;
++    QPointer<ExperimentalTitleBar> m_titleBar;
++    QPointer<QWidget> m_cornerMask;
++    QPointer<QWidget> m_cursorWidget;
++    QTimer *m_maskUpdateTimer = nullptr;
++    bool m_enabled = false;
++    bool m_blurEnabled = false;
++    bool m_filterInstalled = false;
++};
++}
+diff --git a/src/widgets/ViewContainer.cpp b/src/widgets/ViewContainer.cpp
+index d9884ccbaf4da0d3142b75c613f23ec8f6a71005..dd726a35656e3841fe8efc1a896b00db25b86780 100644
+--- a/src/widgets/ViewContainer.cpp
++++ b/src/widgets/ViewContainer.cpp
+@@ -109,6 +109,9 @@ TabbedViewContainer::TabbedViewContainer(ViewManager *connectedViewManager, QWid
+         Q_EMIT newViewRequest();
+     });
+     connect(this, &TabbedViewContainer::currentChanged, this, &TabbedViewContainer::currentTabChanged);
++    connect(tabBar(), &QTabBar::tabMoved, this, [this](int, int) {
++        Q_EMIT tabsChanged();
++    });
+ 
+     connect(this, &TabbedViewContainer::setColor, tabBarWidget, &DetachableTabBar::setColor);
+     connect(this, &TabbedViewContainer::setActivityColor, tabBarWidget, &DetachableTabBar::setActivityColor);
+@@ -257,17 +260,7 @@ void TabbedViewContainer::konsoleConfigChanged()
+ 
+     // ASAN issue if using sessionController->isKonsolePart(), just
+     // duplicate code for now
+-    if (qApp->applicationName() != QLatin1String("konsole")) {
+-        tabBar()->setVisible(false);
+-    } else {
+-        // if we start with --show-tabbar or --hide-tabbar we ignore the preferences.
+-        setTabBarAutoHide(KonsoleSettings::tabBarVisibility() == KonsoleSettings::EnumTabBarVisibility::ShowTabBarWhenNeeded);
+-        if (KonsoleSettings::tabBarVisibility() == KonsoleSettings::EnumTabBarVisibility::AlwaysShowTabBar) {
+-            tabBar()->setVisible(true);
+-        } else if (KonsoleSettings::tabBarVisibility() == KonsoleSettings::EnumTabBarVisibility::AlwaysHideTabBar) {
+-            tabBar()->setVisible(false);
+-        }
+-    }
++    updateTabBarVisibility();
+ 
+     setTabPosition((QTabWidget::TabPosition)KonsoleSettings::tabBarPosition());
+ 
+@@ -316,6 +309,31 @@ void TabbedViewContainer::konsoleConfigChanged()
+             _stylesheetSet = false;
+         }
+     }
++    updateTabBarVisibility();
++}
++
++void TabbedViewContainer::updateTabBarVisibility()
++{
++    const bool isKonsole = qApp->applicationName() == QLatin1String("konsole");
++    const auto navigationVisibility = _connectedViewManager->navigationVisibility();
++    const bool useCommandLineVisibility = navigationVisibility != ViewManager::NavigationNotSet;
++    const auto configuredVisibility = KonsoleSettings::tabBarVisibility();
++    const bool hideWhenSingleTab = useCommandLineVisibility ? navigationVisibility == ViewManager::ShowNavigationAsNeeded
++                                                            : configuredVisibility == KonsoleSettings::EnumTabBarVisibility::ShowTabBarWhenNeeded;
++    const bool shouldShowNativeTabBar = isKonsole
++        && (useCommandLineVisibility ? navigationVisibility == ViewManager::AlwaysShowNavigation || navigationVisibility == ViewManager::ShowNavigationAsNeeded
++                                     : configuredVisibility != KonsoleSettings::EnumTabBarVisibility::AlwaysHideTabBar);
++
++    // Auto-hide changes visibility as tabs are added or removed. Disable it
++    // while the titlebar mirror is active so it cannot reveal a second row.
++    setTabBarAutoHide(!_titleBarTabsEnabled && shouldShowNativeTabBar && hideWhenSingleTab);
++    tabBar()->setVisible(!_titleBarTabsEnabled && shouldShowNativeTabBar && (hideWhenSingleTab ? count() > 1 : true));
++    if (QWidget *leftCorner = cornerWidget(Qt::TopLeftCorner)) {
++        leftCorner->setVisible(!_titleBarTabsEnabled && KonsoleSettings::newTabButton());
++    }
++    if (QWidget *rightCorner = cornerWidget(Qt::TopRightCorner)) {
++        rightCorner->setVisible(!_titleBarTabsEnabled);
++    }
+ }
+ 
+ void TabbedViewContainer::setCssFromFile(const QUrl &url)
+@@ -408,6 +426,12 @@ QSize TabbedViewContainer::sizeHint() const
+     return {qMax(terminalSize.width(), tabBarSize.width()), tabBarSize.height() + terminalSize.height()};
+ }
+ 
++void TabbedViewContainer::setTitleBarTabsEnabled(bool enabled)
++{
++    _titleBarTabsEnabled = enabled;
++    updateTabBarVisibility();
++}
++
+ void TabbedViewContainer::addSplitter(ViewSplitter *viewSplitter, int index)
+ {
+     index = insertTab(index, viewSplitter, QString());
+@@ -425,6 +449,8 @@ void TabbedViewContainer::addSplitter(ViewSplitter *viewSplitter, int index)
+         updateColors(qobject_cast<ViewProperties *>(terminalDisplays.at(0)->sessionController()));
+     }
+     setCurrentIndex(index);
++    updateTabBarVisibility();
++    Q_EMIT tabsChanged();
+ }
+ 
+ void TabbedViewContainer::addView(TerminalDisplay *view)
+@@ -443,7 +469,9 @@ void TabbedViewContainer::addView(TerminalDisplay *view)
+     connect(view, &TerminalDisplay::activationRequest, this, &Konsole::TabbedViewContainer::activateView);
+ 
+     setCurrentIndex(index);
++    updateTabBarVisibility();
+     Q_EMIT viewAdded(view);
++    Q_EMIT tabsChanged();
+ }
+ 
+ void TabbedViewContainer::splitView(TerminalDisplay *view, Qt::Orientation orientation)
+@@ -500,10 +528,12 @@ void TabbedViewContainer::viewDestroyed(QObject *view)
+     const int idx = indexOf(widget);
+ 
+     removeTab(idx);
++    updateTabBarVisibility();
+     forgetView();
+     _tabIconState.remove(widget);
+ 
+     Q_EMIT viewRemoved();
++    Q_EMIT tabsChanged();
+ }
+ 
+ void TabbedViewContainer::forgetView()
+@@ -672,6 +702,7 @@ void TabbedViewContainer::updateTitle(ViewProperties *item)
+     // To avoid having & replaced with _ (shortcut indicator)
+     tabText.replace(QLatin1Char('&'), QLatin1String("&&"));
+     setTabText(index, tabText);
++    Q_EMIT tabsChanged();
+ }
+ 
+ void TabbedViewContainer::updateColors(ViewProperties *item)
+@@ -798,6 +829,7 @@ void TabbedViewContainer::updateIcon(ViewProperties *item)
+ 
+     if (tabIcon(index).name() != icon.name()) {
+         setTabIcon(index, icon);
++        Q_EMIT tabsChanged();
+     }
+ }
+ 
+@@ -1031,18 +1063,9 @@ ViewManager *TabbedViewContainer::connectedViewManager()
+     return _connectedViewManager;
+ }
+ 
+-void TabbedViewContainer::setNavigationVisibility(ViewManager::NavigationVisibility navigationVisibility)
++void TabbedViewContainer::setNavigationVisibility(ViewManager::NavigationVisibility)
+ {
+-    if (navigationVisibility == ViewManager::NavigationNotSet) {
+-        return;
+-    }
+-
+-    setTabBarAutoHide(navigationVisibility == ViewManager::ShowNavigationAsNeeded);
+-    if (navigationVisibility == ViewManager::AlwaysShowNavigation) {
+-        tabBar()->setVisible(true);
+-    } else if (navigationVisibility == ViewManager::AlwaysHideNavigation) {
+-        tabBar()->setVisible(false);
+-    }
++    updateTabBarVisibility();
+ }
+ 
+ void TabbedViewContainer::toggleMaximizeCurrentTerminal()
+diff --git a/src/widgets/ViewContainer.h b/src/widgets/ViewContainer.h
+index db3c1ed43804c0ceed6aa684f16f959e5e53c50d..83ab1a3fc596ec0b9e7c24974d752f325bff750c 100644
+--- a/src/widgets/ViewContainer.h
++++ b/src/widgets/ViewContainer.h
+@@ -170,6 +170,7 @@ public:
+     void moveToNewTab(TerminalDisplay *display);
+ 
+     QSize sizeHint() const override;
++    void setTitleBarTabsEnabled(bool enabled);
+ 
+ Q_SIGNALS:
+     /** Emitted when the container has no more children */
+@@ -207,6 +208,9 @@ Q_SIGNALS:
+     /** Emitted when a view is removed from container. */
+     void viewRemoved();
+ 
++    /** Emitted when the tab presentation should be refreshed. */
++    void tabsChanged();
++
+     /** detach the specific tab */
+     void detachTab(int tabIdx);
+ 
+@@ -238,6 +242,7 @@ private:
+     void ensureContainerBadge(TerminalDisplay *display);
+     void removeContainerBadge(TerminalDisplay *display);
+     void updateContainerBadgeForDisplay(TerminalDisplay *display);
++    void updateTabBarVisibility();
+     QColor effectiveTabColor(ViewSplitter *splitter) const;
+     QColor effectiveTabActivityColor(ViewSplitter *splitter) const;
+ 
+@@ -263,6 +268,7 @@ private:
+ 
+     QHash<const QWidget *, TabIconState> _tabIconState;
+     ViewManager *_connectedViewManager;
++    bool _titleBarTabsEnabled = false;
+     QMenu *_contextPopupMenu;
+     QToolButton *_newTabButton;
+     QToolButton *_searchTabsButton;
