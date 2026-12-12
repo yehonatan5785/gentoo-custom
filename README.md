@@ -10,17 +10,41 @@ A customised version of KDE Dolphin with an optional **Tabs in Titlebar** interf
 
 Features include:
 
-- Frameless window with tabs alongside the window controls.
-- Adaptive tab widths that make better use of available titlebar space.
-- An **All Tabs** dropdown for navigating large numbers of tabs.
+- Frameless window with tabs integrated alongside the window controls.
+- Compact, adaptive tab widths that make better use of available titlebar space.
+- An **All Tabs** dropdown for navigating large numbers of tabs without scroll arrows.
 - Rounded window corners.
-- A setting under **Configure Dolphin → Interface → Folders & Tabs** to switch back to Dolphin's traditional layout (restart required).
+- Support for left-hand, right-hand and split window-button layouts.
+- Integration with supported Aurorae decorations, with fallback window controls for other themes.
+- A setting under **Configure Dolphin → Interface → Folders & Tabs** to return to Dolphin's traditional layout (restart required).
 
-**Compatibility:** The current titlebar implementation was developed and tested with left-hand window buttons and an Aurorae-based decoration. Right-hand button layouts and other decoration themes have not yet been fully supported or verified. Support for right-hand window buttons is planned as a separate change, after the current working release. The custom interface is optional.
+**Compatibility:** The custom titlebar was developed with KDE Plasma 6, Qt 6 and an Aurorae-based window decoration. Appearance may vary with other decorations, Qt styles and desktop configurations. The custom interface is optional.
+
+### `kde-apps/konsole`
+
+A customised version of KDE Konsole with an optional **experimental tabs-in-titlebar** interface, designed to complement the customised Dolphin package.
+
+Features include:
+
+- A compact 32 px frameless titlebar integrating terminal tabs and window controls.
+- Native Qt/Kvantum tab styling, including active-tab outlines and theme-aware hover effects.
+- Compact tab widths with a dropdown for navigating large numbers of terminal tabs.
+- Tab dragging, reordering and integration with Konsole's existing tab-management mechanisms.
+- Support for Konsole's existing menu actions and keyboard shortcuts.
+- A menu bar that appears below the custom titlebar when enabled.
+- Integration with the active terminal's background rendering.
+- Support for left-hand, right-hand and split window-button layouts.
+- Preservation of the user's normal titlebar and toolbar preferences when switching modes.
+
+The feature can be enabled under **Configure Konsole → General → Window** using **Use experimental tabs in titlebar**.
+
+**Compatibility:** The experimental feature is disabled by default. Standard Konsole behaviour is retained unless the option is enabled. The implementation was developed for Konsole 26.12.0 and KDE Plasma 6.
+
+The feature is experimental and may require further testing with different themes, terminal profiles and window-management configurations.
 
 ## Add the overlay
 
-You will need a working Gentoo installation, Git, and Portage.
+You will need a working Gentoo installation, Git and Portage.
 
 ### Option A: `eselect repository`
 
@@ -67,7 +91,9 @@ Check the currently available versions:
 emerge -pv kde-apps/dolphin::gentoo-custom
 ```
 
-Some releases may carry the `~amd64` testing keyword. On a stable amd64 installation, accept that keyword **only for the chosen release** if Portage requests it. For Dolphin 26.12.0, for example:
+Some releases may carry the `~amd64` testing keyword. On a stable amd64 installation, accept that keyword **only for the chosen release** if Portage requests it.
+
+For Dolphin 26.12.0, for example:
 
 ```bash
 sudo mkdir -p /etc/portage/package.accept_keywords
@@ -82,27 +108,82 @@ sudo emerge -av kde-apps/dolphin::gentoo-custom
 
 If you have previously installed a local Dolphin patch in `/etc/portage/patches/`, back it up **outside that directory** before emerging this ebuild; applying the same customisation twice will cause the build to fail.
 
-After installation, exit any existing Dolphin daemon normally and relaunch Dolphin to load the new binary. Enable **Tabs in Titlebar** from **Configure Dolphin → Interface → Folders & Tabs**, then restart Dolphin.
+After installation, exit any existing Dolphin daemon normally and relaunch Dolphin to load the new binary.
+
+Enable **Tabs in Titlebar** from **Configure Dolphin → Interface → Folders & Tabs**, then restart Dolphin.
+
+## Install customised Konsole
+
+Check the available version:
+
+```bash
+emerge -pv '=kde-apps/konsole-26.12.0::gentoo-custom'
+```
+
+If Portage requires the `~amd64` testing keyword on a stable amd64 installation:
+
+```bash
+sudo mkdir -p /etc/portage/package.accept_keywords
+printf '=kde-apps/konsole-26.12.0::gentoo-custom ~amd64\n' | sudo tee /etc/portage/package.accept_keywords/konsole-custom
+```
+
+Install the customised package:
+
+```bash
+sudo emerge -av '=kde-apps/konsole-26.12.0::gentoo-custom'
+```
+
+If you have previously applied equivalent Konsole patches through `/etc/portage/patches/`, remove or relocate those patches before installing to avoid applying the same modifications twice.
+
+After installation, close and reopen Konsole to load the installed binary.
+
+Navigate to:
+
+**Configure Konsole → General → Window**
+
+Enable **Use experimental tabs in titlebar**.
+
+The experimental interface is disabled by default. Disabling it restores Konsole's traditional window layout.
 
 ## Update the overlay
+
+Synchronise the repository and update the system:
 
 ```bash
 sudo emaint sync -r gentoo-custom
 sudo emerge -avuDN @world
 ```
 
-Dolphin customisations are version-specific. If upstream Dolphin is newer than the version provided by this overlay, check compatibility before switching to the official newer package.
+Both Dolphin and Konsole customisations are version-specific. If the upstream application version becomes newer than the version provided by this overlay, check compatibility before switching to the newer official package.
 
-## Verify the installed package
+An upstream upgrade may replace the customised build if a corresponding patched version is not yet available.
+
+## Verify installed packages
+
+Install `gentoolkit` if necessary:
+
+```bash
+sudo emerge -av app-portage/gentoolkit
+```
+
+Verify the installed Dolphin package:
 
 ```bash
 equery list -i -F '$category/$name-$version::$repo' kde-apps/dolphin
 ```
 
-The repository shown should be `gentoo-custom` (`equery` is provided by `app-portage/gentoolkit`).
+Verify the installed Konsole package:
+
+```bash
+equery list -i -F '$category/$name-$version::$repo' kde-apps/konsole
+```
+
+The repository shown for each customised package should be `gentoo-custom`.
 
 ## Source and issues
 
 Repository: https://github.com/yehonatan5785/gentoo-custom
 
-Please use GitHub Issues for bug reports and compatibility feedback. This is an independent community overlay, not an official Gentoo or KDE repository.
+Please use GitHub Issues for bug reports and compatibility feedback.
+
+This is an independent community overlay, not an official Gentoo or KDE repository.
