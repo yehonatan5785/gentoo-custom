@@ -63,6 +63,7 @@ src_install() {
     done
 
     rm -r "${ED}/usr/share/cursors" || die
+    rm -f "${ED}/usr/share/icons/Qogir-Light/cursors" || die
 
     find "${ED}/usr/share/icons/Qogir" \
          "${ED}/usr/share/icons/Qogir-Dark" \
