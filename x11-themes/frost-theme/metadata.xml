@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<name>Sean</name>
+	</maintainer>
+	<longdescription>Optional Frost desktop themes for Aurorae window decorations, Kvantum, and KDE colour schemes.</longdescription>
+</pkgmetadata>

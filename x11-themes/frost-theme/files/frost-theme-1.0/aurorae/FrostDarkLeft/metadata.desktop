@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Frost Dark (Left Buttons)
+Comment=Windows-style frosted title bar that blends into Kvantum's translucent windows
+X-KDE-PluginInfo-Author=Sean
+X-KDE-PluginInfo-Name=FrostDarkLeft
+X-KDE-PluginInfo-Version=1.0
+X-KDE-PluginInfo-License=GPL-2.0+
+X-Plasma-API=declarativeappletscript
+X-Plasma-MainScript=decoration.svg
