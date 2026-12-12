@@ -1,0 +1,36 @@
+<svg width="48" height="48" version="1.1" viewBox="0 0 16.933 16.933" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#8fc4fb"/>
+   <stop offset="1" stop-color="#5593de"/>
+  </linearGradient>
+  <linearGradient id="tabGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#5a9ae0"/>
+   <stop offset="1" stop-color="#4584cc"/>
+  </linearGradient>
+  <linearGradient id="sheenGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+   <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <clipPath id="bodyClip">
+   <rect x="1.0" y="4.75" width="14.93" height="10.6" rx="2.15" ry="2.15"/>
+  </clipPath>
+ </defs>
+
+ <rect x="1.0" y="5.950" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.07"/>
+ <rect x="1.0" y="5.750" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.09"/>
+ <rect x="1.0" y="5.550" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.1"/>
+
+ <rect x="1.3" y="3.1" width="6.4" height="2.9" rx="1.1" ry="1.1" fill="url(#tabGrad)"/>
+
+ <rect x="1.0" y="4.75" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="url(#bodyGrad)"/>
+
+ <g clip-path="url(#bodyClip)">
+  <rect x="1.0" y="4.75" width="7.0" height="0.45" fill="#0a1f3d" opacity="0.18"/>
+  <rect x="1.0" y="12.900" width="14.93" height="2.45" fill="#1c3f6b" opacity="0.14"/>
+  <g transform="translate(0 0.220)">
+   <path d="M8.461 6.847a.132.132 0 0 0-.116.079l-.89 2.037H5.423a.132.132 0 0 0-.085.233l1.65 1.398-.631 1.9a.132.132 0 0 0 .187.158l1.922-1.01 1.923 1.01a.132.132 0 0 0 .187-.159l-.633-1.9 1.65-1.397a.132.132 0 0 0-.085-.233H9.48l-.89-2.037a.132.132 0 0 0-.128-.08zm.006.462l.804 1.84a.132.132 0 0 0 .122.079h1.755l-1.444 1.221a.132.132 0 0 0-.04.144l.558 1.672-1.693-.89a.132.132 0 0 0-.123 0l-1.694.89.557-1.672a.132.132 0 0 0-.04-.144L5.785 9.228h1.756a.132.132 0 0 0 .121-.08l.805-1.839z" opacity=".3" transform="translate(-2.54 -2.85) scale(1.3)"/>
+  </g>
+  <rect x="1.3" y="5.000" width="14.33" height="3.2" rx="1.7" ry="1.7" fill="url(#sheenGrad)"/>
+ </g>
+</svg>

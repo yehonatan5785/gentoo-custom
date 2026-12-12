@@ -1,0 +1,37 @@
+<svg width="64" height="64" version="1.1" viewBox="0 0 16.933 16.933" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#8fc4fb"/>
+   <stop offset="1" stop-color="#5593de"/>
+  </linearGradient>
+  <linearGradient id="tabGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#5a9ae0"/>
+   <stop offset="1" stop-color="#4584cc"/>
+  </linearGradient>
+  <linearGradient id="sheenGrad" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
+   <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <clipPath id="bodyClip">
+   <rect x="1.0" y="4.75" width="14.93" height="10.6" rx="2.15" ry="2.15"/>
+  </clipPath>
+ </defs>
+
+ <rect x="1.0" y="5.950" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.07"/>
+ <rect x="1.0" y="5.750" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.09"/>
+ <rect x="1.0" y="5.550" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="#0a1f3d" opacity="0.1"/>
+
+ <rect x="1.3" y="3.1" width="6.4" height="2.9" rx="1.1" ry="1.1" fill="url(#tabGrad)"/>
+
+ <rect x="1.0" y="4.75" width="14.93" height="10.6" rx="2.15" ry="2.15" fill="url(#bodyGrad)"/>
+
+ <g clip-path="url(#bodyClip)">
+  <rect x="1.0" y="4.75" width="7.0" height="0.45" fill="#0a1f3d" opacity="0.18"/>
+  <rect x="1.0" y="12.900" width="14.93" height="2.45" fill="#1c3f6b" opacity="0.14"/>
+  <g transform="translate(0 0.55)" opacity=".3" stroke-width="4.781">
+   <path d="M8.553 7.144c-1.47 0-2.68.968-2.813 2.381h-.713l1.054 1.323 1.053-1.323h-.688c.13-1.03 1.026-1.691 2.107-1.691 1.171 0 2.122.935 2.122 2.088 0 1.152-.95 2.088-2.122 2.088a2.132 2.132 0 0 1-1.595-.712l-.515.47a2.836 2.836 0 0 0 2.11.932c1.559 0 2.824-1.245 2.824-2.778 0-1.534-1.265-2.778-2.824-2.778z" overflow="visible"/>
+   <path d="M8.731 8.202h-.264l-.265 1.852 1.323 1.059v-.265L8.731 9.79z" overflow="visible"/>
+  </g>
+  <rect x="1.3" y="5.000" width="14.33" height="3.2" rx="1.7" ry="1.7" fill="url(#sheenGrad)"/>
+ </g>
+</svg>

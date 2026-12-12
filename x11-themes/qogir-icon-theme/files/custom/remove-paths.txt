@@ -1,0 +1,5 @@
+Qogir/symbolic/actions/ephy-permission-microphone-symbolic.svg
+Qogir/symbolic/status/microphone-sensitivity-high-symbolic.svg
+Qogir/symbolic/status/microphone-sensitivity-low-symbolic.svg
+Qogir/symbolic/status/microphone-sensitivity-medium-symbolic.svg
+Qogir/symbolic/status/microphone-sensitivity-muted-symbolic.svg

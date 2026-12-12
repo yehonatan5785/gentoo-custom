@@ -1,0 +1,17 @@
+<svg height="24" width="24" xmlns="http://www.w3.org/2000/svg">
+    <style type="text/css" id="current-color-scheme">
+        .ColorScheme-Text {
+            color:#d3dae3;
+        }
+        .ColorScheme-Highlight {
+            color:#5294e2;
+        }
+    </style><g transform="translate(1,1)">
+    <rect class="ColorScheme-Highlight" fill="currentColor" x="6.88" y="9.08" width="6.88" height="3.58"/>
+    <rect class="ColorScheme-Highlight" fill="currentColor" x="13.75" y="8.39" width="1.1" height="4.95" rx="0.41"/>
+    <g class="ColorScheme-Text" fill="currentColor">
+        <rect x="2.75" y="4.13" width="16.5" height="1.93" rx="0.69"/>
+        <rect x="2.75" y="10.04" width="3.44" height="1.93" rx="0.69"/>
+        <rect x="2.75" y="15.95" width="11.69" height="1.93" rx="0.69"/>
+    </g>
+</g></svg>
