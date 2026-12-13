@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 510ae585b2b3074ce99b50704bc9d5f6a8376d66..98dfaa4f5d2dac8ca8c2ab1fb14effb64c203cc2 100644
+index 510ae585b..98dfaa4f5 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -40,6 +40,7 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED
@@ -11,7 +11,7 @@ index 510ae585b2b3074ce99b50704bc9d5f6a8376d66..98dfaa4f5d2dac8ca8c2ab1fb14effb6
  )
  
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index b3bdc9674ae5d7f05624169000e608062fcbab54..47c1ae0a32fc841764995e23ab9323a3623d1e1a 100644
+index b3bdc9674..47c1ae0a3 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -300,6 +300,8 @@ install(TARGETS konsoleprivate ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMEL
@@ -32,7 +32,7 @@ index b3bdc9674ae5d7f05624169000e608062fcbab54..47c1ae0a32fc841764995e23ab9323a3
          KF6::Crash
          KF6::I18n
 diff --git a/src/MainWindow.cpp b/src/MainWindow.cpp
-index 76a3b61bde1c9a3792db9c6838ad357c1e7a005a..67bb33f5a3c091ae7487cce9fa9eb60b11e1fa21 100644
+index 76a3b61bd..67bb33f5a 100644
 --- a/src/MainWindow.cpp
 +++ b/src/MainWindow.cpp
 @@ -7,16 +7,26 @@
@@ -473,7 +473,7 @@ index 76a3b61bde1c9a3792db9c6838ad357c1e7a005a..67bb33f5a3c091ae7487cce9fa9eb60b
          switch (event->type()) {
          case QEvent::MouseButtonPress:
 diff --git a/src/MainWindow.h b/src/MainWindow.h
-index 9d1d73a5d9ce68d10df13f1de60727f962da91d8..48f6bf1c62887bc25e832b109caee5d116ceb830 100644
+index 9d1d73a5d..48f6bf1c6 100644
 --- a/src/MainWindow.h
 +++ b/src/MainWindow.h
 @@ -10,6 +10,8 @@
@@ -550,7 +550,7 @@ index 9d1d73a5d9ce68d10df13f1de60727f962da91d8..48f6bf1c62887bc25e832b109caee5d1
  }
  
 diff --git a/src/ViewManager.cpp b/src/ViewManager.cpp
-index 563e5a0319d1f5d954cabedce9d146c46d8e13e8..6e322356a630e9400f482b3f750ed5bd67c2f843 100644
+index 563e5a031..6e322356a 100644
 --- a/src/ViewManager.cpp
 +++ b/src/ViewManager.cpp
 @@ -1814,6 +1814,11 @@ void ViewManager::setNavigationVisibility(NavigationVisibility navigationVisibil
@@ -566,7 +566,7 @@ index 563e5a0319d1f5d954cabedce9d146c46d8e13e8..6e322356a630e9400f482b3f750ed5bd
  {
      if (terminalDisplay == nullptr) {
 diff --git a/src/settings/GeneralSettings.cpp b/src/settings/GeneralSettings.cpp
-index ed41a4249068d4478a4d69696ee8a6e647a97d14..7a1788db97a451c6ab970f0ea58a8f561ac1e81e 100644
+index ed41a4249..7a1788db9 100644
 --- a/src/settings/GeneralSettings.cpp
 +++ b/src/settings/GeneralSettings.cpp
 @@ -6,6 +6,7 @@
@@ -603,7 +603,7 @@ index ed41a4249068d4478a4d69696ee8a6e647a97d14..7a1788db97a451c6ab970f0ea58a8f56
      kcfg_ShowProgressInTaskBar->hide();
  #endif
 diff --git a/src/settings/GeneralSettings.ui b/src/settings/GeneralSettings.ui
-index d6a13ceba8eba42b85a6c6a42dde0a16d3749adc..1ce7e86a4f101de58928131f3133f698c5179583 100644
+index d6a13ceba..1ce7e86a4 100644
 --- a/src/settings/GeneralSettings.ui
 +++ b/src/settings/GeneralSettings.ui
 @@ -271,17 +271,30 @@
@@ -668,7 +668,7 @@ index d6a13ceba8eba42b85a6c6a42dde0a16d3749adc..1ce7e86a4f101de58928131f3133f698
          <string>Remove window titlebar and frame</string>
         </property>
 diff --git a/src/settings/konsole.kcfg b/src/settings/konsole.kcfg
-index 8ddc29b1030984050e5d32ae6ab3d81173b638eb..1d829b6cc76abeb0db35ccc60e14487619b54163 100644
+index 8ddc29b10..1d829b6cc 100644
 --- a/src/settings/konsole.kcfg
 +++ b/src/settings/konsole.kcfg
 @@ -18,6 +18,11 @@
@@ -684,7 +684,7 @@ index 8ddc29b1030984050e5d32ae6ab3d81173b638eb..1d829b6cc76abeb0db35ccc60e144876
        <label>Enable menu accelerators</label>
        <tooltip>Allow users to access top menu through Alt+Key combination</tooltip>
 diff --git a/src/terminalDisplay/TerminalDisplay.cpp b/src/terminalDisplay/TerminalDisplay.cpp
-index 8b843347e9e63a1b0759f45fac142b6a5fd48f37..d633b3ebc18abbfa6813475f1c90d69cab9d2427 100644
+index 8b843347e..d633b3ebc 100644
 --- a/src/terminalDisplay/TerminalDisplay.cpp
 +++ b/src/terminalDisplay/TerminalDisplay.cpp
 @@ -439,6 +439,32 @@ void TerminalDisplay::setWallpaper(const ColorSchemeWallpaper::Ptr &p)
@@ -721,7 +721,7 @@ index 8b843347e9e63a1b0759f45fac142b6a5fd48f37..d633b3ebc18abbfa6813475f1c90d69c
  {
      _screenWindow->scrollBy(mode, amount, _scrollBar->scrollFullPage());
 diff --git a/src/terminalDisplay/TerminalDisplay.h b/src/terminalDisplay/TerminalDisplay.h
-index f7900ef8ee0235dc70ab3e7197e78d031aa9c2d1..3571129cbe123613eb51e95a80cdc8ed3a04f81a 100644
+index f7900ef8e..3571129cb 100644
 --- a/src/terminalDisplay/TerminalDisplay.h
 +++ b/src/terminalDisplay/TerminalDisplay.h
 @@ -13,6 +13,8 @@
@@ -742,7 +742,7 @@ index f7900ef8ee0235dc70ab3e7197e78d031aa9c2d1..3571129cbe123613eb51e95a80cdc8ed
      /**
       * Returns the display's filter chain.  When the image for the display is updated,
 diff --git a/src/widgets/DetachableTabBar.h b/src/widgets/DetachableTabBar.h
-index d1d3bc5c1cb44f08f2f38029928b9036758a7770..aba5d39a03ae626e1c85adbdfacfa88e7c8ef548 100644
+index d1d3bc5c1..aba5d39a0 100644
 --- a/src/widgets/DetachableTabBar.h
 +++ b/src/widgets/DetachableTabBar.h
 @@ -10,6 +10,8 @@
@@ -765,7 +765,7 @@ index d1d3bc5c1cb44f08f2f38029928b9036758a7770..aba5d39a03ae626e1c85adbdfacfa88e
  public:
 diff --git a/src/widgets/ExperimentalTitleBar.cpp b/src/widgets/ExperimentalTitleBar.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..82ad48128dc0bd7edd755d1da6e600a5f080826b
+index 000000000..82ad48128
 --- /dev/null
 +++ b/src/widgets/ExperimentalTitleBar.cpp
 @@ -0,0 +1,751 @@
@@ -1522,7 +1522,7 @@ index 0000000000000000000000000000000000000000..82ad48128dc0bd7edd755d1da6e600a5
 +}
 diff --git a/src/widgets/ExperimentalTitleBar.h b/src/widgets/ExperimentalTitleBar.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..94e78793d3165dabc62e1c3a473e12914ed26b51
+index 000000000..94e78793d
 --- /dev/null
 +++ b/src/widgets/ExperimentalTitleBar.h
 @@ -0,0 +1,50 @@
@@ -1578,10 +1578,10 @@ index 0000000000000000000000000000000000000000..94e78793d3165dabc62e1c3a473e1291
 +}
 diff --git a/src/widgets/ExperimentalTitleBarController.cpp b/src/widgets/ExperimentalTitleBarController.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148499c8bdf
+index 000000000..d994bb183
 --- /dev/null
 +++ b/src/widgets/ExperimentalTitleBarController.cpp
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,307 @@
 +/*
 +    SPDX-FileCopyrightText: 2026 KDE Contributors
 +    SPDX-License-Identifier: GPL-2.0-or-later
@@ -1640,12 +1640,24 @@ index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148
 +    return Qt::ArrowCursor;
 +}
 +
-+QPainterPath excludedTopCorners(const QSize &size)
++QPainterPath excludedCorners(const QSize &size)
 +{
-+    const QRectF boxes[] = {QRectF(0, 0, CornerRadius, CornerRadius), QRectF(size.width() - CornerRadius, 0, CornerRadius, CornerRadius)};
-+    const QRectF circles[] = {QRectF(0, 0, 2 * CornerRadius, 2 * CornerRadius), QRectF(size.width() - 2 * CornerRadius, 0, 2 * CornerRadius, 2 * CornerRadius)};
++    const int width = size.width();
++    const int height = size.height();
++    const QRectF boxes[] = {
++        QRectF(0, 0, CornerRadius, CornerRadius),
++        QRectF(width - CornerRadius, 0, CornerRadius, CornerRadius),
++        QRectF(0, height - CornerRadius, CornerRadius, CornerRadius),
++        QRectF(width - CornerRadius, height - CornerRadius, CornerRadius, CornerRadius),
++    };
++    const QRectF circles[] = {
++        QRectF(0, 0, 2 * CornerRadius, 2 * CornerRadius),
++        QRectF(width - 2 * CornerRadius, 0, 2 * CornerRadius, 2 * CornerRadius),
++        QRectF(0, height - 2 * CornerRadius, 2 * CornerRadius, 2 * CornerRadius),
++        QRectF(width - 2 * CornerRadius, height - 2 * CornerRadius, 2 * CornerRadius, 2 * CornerRadius),
++    };
 +    QPainterPath excluded;
-+    for (int i = 0; i < 2; ++i) {
++    for (int i = 0; i < 4; ++i) {
 +        QPainterPath box;
 +        box.addRect(boxes[i]);
 +        QPainterPath circle;
@@ -1662,7 +1674,7 @@ index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148
 +    }
 +    QPainterPath full;
 +    full.addRect(rect);
-+    const QPainterPath kept = full.subtracted(excludedTopCorners(rect.size()));
++    const QPainterPath kept = full.subtracted(excludedCorners(rect.size()));
 +    return QRegion(kept.toFillPolygon().toPolygon());
 +}
 +
@@ -1697,7 +1709,7 @@ index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148
 +        QPainter painter(this);
 +        painter.setRenderHint(QPainter::Antialiasing, false);
 +        painter.setCompositionMode(QPainter::CompositionMode_Source);
-+        painter.fillPath(excludedTopCorners(size()), Qt::transparent);
++        painter.fillPath(excludedCorners(size()), Qt::transparent);
 +    }
 +
 +private:
@@ -1879,7 +1891,7 @@ index 0000000000000000000000000000000000000000..89d18dc9a94a27e2bbcb1c0e4e5be148
 +}
 diff --git a/src/widgets/ExperimentalTitleBarController.h b/src/widgets/ExperimentalTitleBarController.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..368ff04c64e798cc1664357c573a10cbd92e1e6a
+index 000000000..368ff04c6
 --- /dev/null
 +++ b/src/widgets/ExperimentalTitleBarController.h
 @@ -0,0 +1,48 @@
@@ -1932,7 +1944,7 @@ index 0000000000000000000000000000000000000000..368ff04c64e798cc1664357c573a10cb
 +};
 +}
 diff --git a/src/widgets/ViewContainer.cpp b/src/widgets/ViewContainer.cpp
-index d9884ccbaf4da0d3142b75c613f23ec8f6a71005..dd726a35656e3841fe8efc1a896b00db25b86780 100644
+index d9884ccba..dd726a356 100644
 --- a/src/widgets/ViewContainer.cpp
 +++ b/src/widgets/ViewContainer.cpp
 @@ -109,6 +109,9 @@ TabbedViewContainer::TabbedViewContainer(ViewManager *connectedViewManager, QWid
@@ -2079,7 +2091,7 @@ index d9884ccbaf4da0d3142b75c613f23ec8f6a71005..dd726a35656e3841fe8efc1a896b00db
  
  void TabbedViewContainer::toggleMaximizeCurrentTerminal()
 diff --git a/src/widgets/ViewContainer.h b/src/widgets/ViewContainer.h
-index db3c1ed43804c0ceed6aa684f16f959e5e53c50d..83ab1a3fc596ec0b9e7c24974d752f325bff750c 100644
+index db3c1ed43..83ab1a3fc 100644
 --- a/src/widgets/ViewContainer.h
 +++ b/src/widgets/ViewContainer.h
 @@ -170,6 +170,7 @@ public:
