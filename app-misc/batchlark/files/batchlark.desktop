@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Batchlark
+GenericName=Document, Media and Image Converter
+Comment=Batch document, media and image converter
+Exec=batchlark %F
+TryExec=batchlark
+Icon=applications-multimedia
+Terminal=false
+Categories=Qt;KDE;Utility;
+Keywords=PDF;ODT;DOCX;RTF;Markdown;EPUB;text;video;audio;image;FFmpeg;ImageMagick;batch;convert;extract;
+MimeType=application/pdf;application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;application/rtf;text/plain;text/markdown;text/html;application/epub+zip;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;image/png;image/jpeg;image/webp;image/avif;image/tiff;image/bmp;image/gif;
+StartupNotify=true
+StartupWMClass=batchlark
+SingleMainWindow=true
