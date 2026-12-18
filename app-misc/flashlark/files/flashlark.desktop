@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Flashlark
+GenericName=USB Image Writer
+Comment=Write and verify ISO or IMG images on USB drives
+Exec=flashlark
+TryExec=flashlark
+Icon=drive-removable-media-usb
+Terminal=false
+Categories=System;
+Keywords=USB;ISO;IMG;flash;image;writer;
+StartupNotify=true

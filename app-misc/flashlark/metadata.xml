@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+    <longdescription lang="en">
+        Flashlark is a Qt6 graphical USB image writer for Linux.
+        It supports raw disk images, PolicyKit authentication,
+        device identity validation, progress monitoring and
+        optional byte-for-byte verification.
+    </longdescription>
+</pkgmetadata>

@@ -1,0 +1,59 @@
+EAPI=8
+
+PYTHON_COMPAT=( python3_{12,13,14} )
+
+inherit python-single-r1 desktop toolchain-funcs
+
+DESCRIPTION="Graphical USB image writer with byte-for-byte verification"
+HOMEPAGE="https://github.com/yehonatan5785/gentoo-custom"
+
+LICENSE="MIT"
+SLOT="0"
+KEYWORDS="~amd64"
+
+REQUIRED_USE="${PYTHON_REQUIRED_USE}"
+
+DEPEND="
+    dev-qt/qtbase:6=[gui,widgets]
+    >=kde-frameworks/kwindowsystem-6.0.0:6=[wayland]
+"
+
+RDEPEND="
+    ${DEPEND}
+    ${PYTHON_DEPS}
+    $(python_gen_cond_dep '
+        dev-python/pyside:6[core,gui,svg,widgets,${PYTHON_USEDEP}]
+    ')
+    sys-apps/util-linux
+    sys-auth/polkit
+"
+
+BDEPEND="
+    ${PYTHON_DEPS}
+    virtual/pkgconfig
+"
+
+S="${WORKDIR}"
+
+src_compile() {
+    "$(tc-getCXX)" ${CXXFLAGS} -std=c++17 -fPIC -shared \
+        "${FILESDIR}/flashlark_kwin_blur.cpp" \
+        $(pkg-config --cflags --libs Qt6Widgets KF6WindowSystem) \
+        ${LDFLAGS} \
+        -o "${T}/libflashlark_kwin_blur.so" || die
+}
+
+src_test() {
+    "${EPYTHON}" -B "${FILESDIR}/${P}-tests.py" || die
+}
+
+src_install() {
+    python_newscript "${FILESDIR}/${P}.py" "${PN}"
+    insinto "$(python_get_sitedir)"
+    doins "${FILESDIR}/flashlark_frameless.py"
+    python_optimize
+    doins "${T}/libflashlark_kwin_blur.so"
+    domenu "${FILESDIR}/${PN}.desktop"
+    dodoc "${FILESDIR}/README.md"
+    newdoc "${FILESDIR}/${P}.LICENSE" LICENSE
+}
