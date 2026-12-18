@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget,
     QStyle, QVBoxLayout, QWidget,
 )
+from batchlark_frameless import install_frameless_titlebar
 
 APP_NAME = "Batchlark"
 APP_DESCRIPTION = "Batch document, media and image converter"
@@ -1009,6 +1010,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(880, 700)
         self.pages = QStackedWidget()
         self.setCentralWidget(self.pages)
+        install_frameless_titlebar(self, APP_NAME)
         self.home = HomePage()
         self.document = DocumentPage(self.settings)
         self.media = MediaPage(self.settings)
