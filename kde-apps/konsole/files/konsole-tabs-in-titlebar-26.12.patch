@@ -1,20 +1,20 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 510ae585b..98dfaa4f5 100644
+index 333333333..444444444 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -40,6 +40,7 @@ find_package(Qt6 ${QT_MIN_VERSION} CONFIG REQUIRED
+@@ -40,6 +40,7 @@
      Core
      Multimedia
      PrintSupport
 +    Svg
      Widgets
  )
- 
+
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index b3bdc9674..47c1ae0a3 100644
+index 333333333..444444444 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -300,6 +300,8 @@ install(TARGETS konsoleprivate ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} LIBRARY NAMEL
+@@ -300,6 +300,8 @@
  add_library(konsoleapp
      Application.cpp
      MainWindow.cpp
@@ -23,7 +23,7 @@ index b3bdc9674..47c1ae0a3 100644
      settings/ConfigurationDialog.cpp
      settings/ConfigDialogButtonGroupManager.cpp
      settings/TemporaryFilesSettings.cpp
-@@ -321,6 +323,7 @@ target_link_libraries(konsoleapp
+@@ -321,6 +323,7 @@
      PRIVATE
          konsoleprivate
          konsolelogging
@@ -32,7 +32,7 @@ index b3bdc9674..47c1ae0a3 100644
          KF6::Crash
          KF6::I18n
 diff --git a/src/MainWindow.cpp b/src/MainWindow.cpp
-index 76a3b61bd..67bb33f5a 100644
+index 333333333..444444444 100644
 --- a/src/MainWindow.cpp
 +++ b/src/MainWindow.cpp
 @@ -7,16 +7,26 @@
@@ -41,7 +41,7 @@ index 76a3b61bd..67bb33f5a 100644
  #include "config-konsole.h"
 +#include "widgets/ExperimentalTitleBar.h"
 +#include "widgets/ExperimentalTitleBarController.h"
- 
+
  // Qt
 +#include <QCloseEvent>
  #include <QColor>
@@ -65,22 +65,23 @@ index 76a3b61bd..67bb33f5a 100644
 @@ -73,7 +83,9 @@
  #include "settings/TemporaryFilesSettings.h"
  #include "settings/ThumbnailsSettings.h"
- 
+
 +#include "terminalDisplay/TerminalColor.h"
  #include "terminalDisplay/TerminalDisplay.h"
 +#include "widgets/DetachableTabBar.h"
  #include "widgets/ViewContainer.h"
- 
+
  #include "pluginsystem/IKonsolePlugin.h"
-@@ -143,7 +155,90 @@ MainWindow::MainWindow()
+@@ -143,7 +155,113 @@
      connect(_viewManager, &Konsole::ViewManager::terminalsDetached, this, &Konsole::MainWindow::terminalsDetached);
      connect(_viewManager, &Konsole::ViewManager::activationRequest, this, &Konsole::MainWindow::activationRequest);
- 
+
 -    setCentralWidget(_viewManager->widget());
 +    // The titlebar tab bar mirrors the authoritative QTabWidget and never
 +    // takes ownership of its DetachableTabBar or session pages.
 +    _titleBar = new ExperimentalTitleBar(this);
 +    _titleBarTabs = _titleBar->tabBar();
++    _titleBarTabs->setContextMenuPolicy(Qt::CustomContextMenu);
 +    _titleBarHost = new QWidget(this);
 +    _titleBarHost->setObjectName(QStringLiteral("experimentalTitleBarHost"));
 +    _titleBarHost->setAttribute(Qt::WA_TranslucentBackground);
@@ -111,6 +112,24 @@ index 76a3b61bd..67bb33f5a 100644
 +            }
 +        }
 +    });
++    connect(_titleBarTabs, &QTabBar::customContextMenuRequested, this, [this](const QPoint &position) {
++        auto *container = _viewManager ? _viewManager->activeContainer() : nullptr;
++        if (!container) {
++            return;
++        }
++        const int index = _titleBarTabs->tabAt(position);
++        if (index >= 0) {
++            container->openTabContextMenuForIndex(index, _titleBarTabs->mapToGlobal(position));
++        }
++    });
++    connect(_viewManager->activeContainer(), &TabbedViewContainer::cloneTabRequest, this, [this](int index) {
++        auto *container = _viewManager ? _viewManager->activeContainer() : nullptr;
++        if (!container || index < 0 || index >= container->count()) {
++            return;
++        }
++        container->setCurrentIndex(index);
++        triggerAction(QStringLiteral("clone-tab"));
++    });
 +    connect(_titleBarTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
 +        if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr; container && index >= 0 && index < container->count()) {
 +            container->setCurrentIndex(index);
@@ -130,9 +149,13 @@ index 76a3b61bd..67bb33f5a 100644
 +            }
 +        });
 +        connect(detachableTabs, &DetachableTabBar::moveTabToWindow, this, [this](int index, QWidget *window) {
-+            if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr; container && index >= 0 && index < container->count()) {
-+                container->moveTabToWindow(index, window);
++            auto *container = _viewManager ? _viewManager->activeContainer() : nullptr;
++            if (!container || index < 0 || index >= container->count() || !window) {
++                return;
 +            }
++            auto *targetTabs = window->findChild<QTabBar *>(QStringLiteral("experimentalTitleBarTabs"));
++            const QVariant dropIndex = targetTabs ? targetTabs->property("konsoleExternalDropIndex") : QVariant();
++            container->moveTabToWindow(index, window, dropIndex.isValid() ? dropIndex.toInt() : -1);
 +        });
 +    }
 +    auto syncTitleTabs = [this] {
@@ -161,62 +184,62 @@ index 76a3b61bd..67bb33f5a 100644
 +    updateTitleBarTabs();
 +    updateTitleBarMode();
 +    updateTitleBarAppearance();
- 
+
      // disable automatically generated accelerators in top-level
      // menu items - to avoid conflicting with Alt+[Letter] shortcuts
-@@ -154,12 +249,14 @@ MainWindow::MainWindow()
+@@ -154,12 +272,14 @@
      const QString xmlFile = componentName() + QLatin1String("ui.rc"); // Typically "konsoleui.rc"
      // The "Create" flag will make it call createGUI()
      setupGUI(guiOpts, xmlFile);
 +    syncMenuBarMirror();
- 
+
      // Hamburger menu for when the menubar is hidden
      _hamburgerMenu = KStandardAction::hamburgerMenu(nullptr, nullptr, actionCollection());
      _hamburgerMenu->setShowMenuBarAction(_toggleMenuBarAction);
      _hamburgerMenu->setMenuBar(menuBar());
      connect(_hamburgerMenu, &KHamburgerMenu::aboutToShowMenu, this, &MainWindow::updateHamburgerMenu);
 +    updateTitleBarMode();
- 
+
      // remember the original menu accelerators for later use
      rememberMenuAccelerators();
-@@ -330,6 +427,7 @@ void MainWindow::activeViewChanged(SessionController *controller)
- 
+@@ -330,6 +450,7 @@
+
      controller->setShowMenuAction(_toggleMenuBarAction);
      guiFactory()->addClient(controller);
 +    updateTitleBarMode();
- 
+
      // update session title to match newly activated session
      activeViewTitleChanged(controller);
-@@ -341,6 +439,7 @@ void MainWindow::activeViewChanged(SessionController *controller)
+@@ -341,6 +462,7 @@
      for (IKonsolePlugin *plugin : _plugins) {
          plugin->activeViewChanged(controller, this);
      }
 +    updateTitleBarAppearance();
  }
- 
+
  void MainWindow::activeViewTitleChanged(ViewProperties *properties)
-@@ -479,6 +578,8 @@ void MainWindow::setupActions()
+@@ -479,6 +601,8 @@
          if (mw.exists() && !mw.readEntry("MenuBar", "").isEmpty()) {
              mw.writeEntry("MenuBar", checked ? "Enabled" : "Disabled");
          }
 +        _menuBarVisibilityPreference = checked;
 +        updateMenuBarVisibility();
      });
- 
+
      // Set up themes
-@@ -629,7 +730,9 @@ void MainWindow::applyMainWindowSettings(const KConfigGroup &config)
+@@ -629,7 +753,9 @@
          }
      }
- 
+
 -    _toggleMenuBarAction->setChecked(menuBar()->isVisibleTo(this));
 +    _menuBarVisibilityPreference = menuBar()->isVisibleTo(this);
 +    _toggleMenuBarAction->setChecked(_menuBarVisibilityPreference);
 +    updateMenuBarVisibility();
  }
- 
+
  BookmarkHandler *MainWindow::bookmarkHandler() const
-@@ -1124,7 +1227,9 @@ void MainWindow::showSettingsDialog(const bool showProfilePage)
- 
+@@ -1124,7 +1250,9 @@
+
  void MainWindow::applyKonsoleSettings()
  {
 -    setRemoveWindowTitleBarAndFrame(KonsoleSettings::removeWindowTitleBarAndFrame());
@@ -226,10 +249,10 @@ index 76a3b61bd..67bb33f5a 100644
      if (KonsoleSettings::allowMenuAccelerators()) {
          restoreMenuAccelerators();
      } else {
-@@ -1147,6 +1252,135 @@ void MainWindow::applyKonsoleSettings()
+@@ -1147,6 +1275,141 @@
      updateProgress();
  }
- 
+
 +void MainWindow::updateTitleBarMode()
 +{
 +    if (!_titleBar) {
@@ -250,15 +273,21 @@ index 76a3b61bd..67bb33f5a 100644
 +            continue;
 +        }
 +        if (tabsEnabled) {
-+            if (!_standardToolBarVisibility.contains(toolbar)) {
-+                _standardToolBarVisibility.insert(toolbar, toolbar->toggleViewAction()->isChecked());
-+                connect(toolbar, &QObject::destroyed, this, [this, toolbar] {
-+                    _standardToolBarVisibility.remove(toolbar);
-+                });
++            const auto existing = std::find_if(_standardToolBarVisibility.cbegin(), _standardToolBarVisibility.cend(), [toolbar](const auto &entry) {
++                return entry.first == toolbar;
++            });
++            if (existing == _standardToolBarVisibility.cend()) {
++                _standardToolBarVisibility.emplace_back(toolbar, toolbar->toggleViewAction()->isChecked());
 +            }
 +            toolbar->hide();
-+        } else if (_standardToolBarVisibility.contains(toolbar)) {
-+            toolbar->setVisible(_standardToolBarVisibility.take(toolbar));
++        } else {
++            const auto existing = std::find_if(_standardToolBarVisibility.begin(), _standardToolBarVisibility.end(), [toolbar](const auto &entry) {
++                return entry.first == toolbar;
++            });
++            if (existing != _standardToolBarVisibility.end()) {
++                toolbar->setVisible(existing->second);
++                _standardToolBarVisibility.erase(existing);
++            }
 +        }
 +    }
 +    if (auto *container = _viewManager ? _viewManager->activeContainer() : nullptr) {
@@ -362,18 +391,18 @@ index 76a3b61bd..67bb33f5a 100644
  void MainWindow::applyThemeProfile()
  {
      if (!KonsoleSettings::syncProfileWithSystemTheme()) {
-@@ -1164,23 +1398,26 @@ void MainWindow::applyThemeProfile()
- 
+@@ -1164,23 +1427,26 @@
+
  void MainWindow::activateMenuBar()
  {
 -    const QList<QAction *> menuActions = menuBar()->actions();
 +    QMenuBar *visibleMenuBar = _menuBarMirror && _menuBarMirror->isVisible() ? _menuBarMirror : menuBar();
 +    const QList<QAction *> menuActions = visibleMenuBar->actions();
- 
+
      if (menuActions.isEmpty()) {
          return;
      }
- 
+
      // Show menubar if it is hidden at the moment
 -    if (menuBar()->isHidden()) {
 -        menuBar()->setVisible(true);
@@ -383,27 +412,27 @@ index 76a3b61bd..67bb33f5a 100644
 +        updateMenuBarVisibility();
 +        visibleMenuBar = _menuBarMirror && _menuBarMirror->isVisible() ? _menuBarMirror : menuBar();
      }
- 
+
      // First menu action should be 'File'
      QAction *menuAction = menuActions.first();
- 
+
      // TODO: Handle when menubar is top level (MacOS)
 -    menuBar()->setActiveAction(menuAction);
 +    visibleMenuBar->setActiveAction(menuAction);
  }
- 
+
  void MainWindow::configureNotifications()
-@@ -1188,24 +1425,33 @@ void MainWindow::configureNotifications()
+@@ -1188,24 +1454,33 @@
      KNotifyConfigWidget::configure(this);
  }
- 
+
 -void MainWindow::setBlur(bool blur)
 +void MainWindow::setBlur(bool)
  {
      if (_pluggedController.isNull()) {
          return;
      }
- 
+
 +    const bool blur = ViewManager::profileHasBlurEnabled(SessionManager::instance()->sessionProfile(_pluggedController->session()));
 +
 +    if (_pluggedController->isKonsolePart()) {
@@ -434,20 +463,20 @@ index 76a3b61bd..67bb33f5a 100644
 +        qCWarning(KonsoleDebug) << "Blur effect couldn't be enabled.";
      }
  }
- 
-@@ -1304,6 +1550,26 @@ void MainWindow::showEvent(QShowEvent *event)
+
+@@ -1304,6 +1579,26 @@
      KXmlGuiWindow::showEvent(event);
  }
- 
+
 +void MainWindow::closeEvent(QCloseEvent *event)
 +{
 +    if (KonsoleSettings::tabsInTitleBar()) {
 +        // Let KMainWindow persist the user's preference, not the temporarily
 +        // hidden managed bar used while its mirrored presentation is active.
 +        menuBar()->setVisible(_menuBarVisibilityPreference);
-+        for (auto it = _standardToolBarVisibility.cbegin(); it != _standardToolBarVisibility.cend(); ++it) {
-+            if (it.key()) {
-+                it.key()->setVisible(it.value());
++        for (const auto &entry : _standardToolBarVisibility) {
++            if (entry.first) {
++                entry.first->setVisible(entry.second);
 +            }
 +        }
 +    }
@@ -462,8 +491,8 @@ index 76a3b61bd..67bb33f5a 100644
  void MainWindow::triggerAction(const QString &name) const
  {
      if (auto action = actionCollection()->action(name)) {
-@@ -1315,6 +1581,9 @@ void MainWindow::triggerAction(const QString &name) const
- 
+@@ -1315,6 +1610,9 @@
+
  bool MainWindow::eventFilter(QObject *obj, QEvent *event)
  {
 +    if (obj == menuBar() && (event->type() == QEvent::ActionAdded || event->type() == QEvent::ActionRemoved)) {
@@ -473,7 +502,7 @@ index 76a3b61bd..67bb33f5a 100644
          switch (event->type()) {
          case QEvent::MouseButtonPress:
 diff --git a/src/MainWindow.h b/src/MainWindow.h
-index 9d1d73a5d..48f6bf1c6 100644
+index 333333333..444444444 100644
 --- a/src/MainWindow.h
 +++ b/src/MainWindow.h
 @@ -10,6 +10,8 @@
@@ -484,7 +513,7 @@ index 9d1d73a5d..48f6bf1c6 100644
 +#include <QMetaObject>
  #include <QPointer>
  #include <QUrl>
- 
+
 @@ -28,6 +30,12 @@
  class KActionMenu;
  class KHamburgerMenu;
@@ -495,29 +524,29 @@ index 9d1d73a5d..48f6bf1c6 100644
 +class QToolBar;
 +class QMenuBar;
 +class QCloseEvent;
- 
+
  namespace Konsole
  {
-@@ -42,6 +50,8 @@ class ProfileList;
+@@ -42,6 +50,8 @@
  class ContainerList;
  class IKonsolePlugin;
  class BookmarkHandler;
 +class ExperimentalTitleBar;
 +class ExperimentalTitleBarController;
  struct ContainerInfo;
- 
+
  /**
-@@ -148,6 +158,7 @@ Q_SIGNALS:
+@@ -148,6 +158,7 @@
  protected:
      // Reimplemented for internal reasons.
      void showEvent(QShowEvent *event) override;
 +    void closeEvent(QCloseEvent *event) override;
      bool eventFilter(QObject *obj, QEvent *event) override;
- 
+
      // reimplemented from KMainWindow
-@@ -206,6 +217,11 @@ public Q_SLOTS:
+@@ -206,6 +217,11 @@
      void viewFullScreen(bool fullScreen);
- 
+
  private:
 +    void updateTitleBarTabs();
 +    void updateTitleBarMode();
@@ -525,9 +554,9 @@ index 9d1d73a5d..48f6bf1c6 100644
 +    void updateMenuBarVisibility();
 +    void syncMenuBarMirror();
      void applyMainWindowSettings(const KConfigGroup &config) override;
- 
+
      /**
-@@ -235,6 +251,13 @@ private:
+@@ -235,6 +251,13 @@
  private:
      ViewManager *_viewManager;
      BookmarkHandler *_bookmarkHandler;
@@ -536,27 +565,27 @@ index 9d1d73a5d..48f6bf1c6 100644
 +    QWidget *_titleBarHost = nullptr;
 +    QMenuBar *_menuBarMirror = nullptr;
 +    QTabBar *_titleBarTabs = nullptr;
-+    QHash<QToolBar *, bool> _standardToolBarVisibility;
++    std::vector<std::pair<QPointer<QToolBar>, bool>> _standardToolBarVisibility;
 +    QMetaObject::Connection _titleBarPaletteConnection;
      KToggleAction *_toggleMenuBarAction;
      KActionMenu *_newTabMenuAction;
      KHamburgerMenu *_hamburgerMenu;
-@@ -251,6 +274,7 @@ private:
+@@ -251,6 +274,7 @@
      // indicates that we got a command line argument that overwrites showing/hidding
      std::optional<bool> _windowArgsShowMenuBar;
      std::optional<bool> _windowArgsShowToolBars;
 +    bool _menuBarVisibilityPreference = true;
  };
  }
- 
+
 diff --git a/src/ViewManager.cpp b/src/ViewManager.cpp
-index 563e5a031..6e322356a 100644
+index 333333333..444444444 100644
 --- a/src/ViewManager.cpp
 +++ b/src/ViewManager.cpp
-@@ -1814,6 +1814,11 @@ void ViewManager::setNavigationVisibility(NavigationVisibility navigationVisibil
+@@ -1814,6 +1814,11 @@
      }
  }
- 
+
 +ViewManager::NavigationVisibility ViewManager::navigationVisibility() const
 +{
 +    return _navigationVisibility;
@@ -565,19 +594,420 @@ index 563e5a031..6e322356a 100644
  void ViewManager::updateTerminalDisplayHistory(TerminalDisplay *terminalDisplay, bool remove)
  {
      if (terminalDisplay == nullptr) {
+diff --git a/src/autotests/ViewManagerTest.cpp b/src/autotests/ViewManagerTest.cpp
+index 333333333..444444444 100644
+--- a/src/autotests/ViewManagerTest.cpp
++++ b/src/autotests/ViewManagerTest.cpp
+@@ -20,6 +20,8 @@
+ #include "../widgets/ViewContainer.h"
+ #include <QSignalSpy>
+ #include <QStandardPaths>
++#include <QPointer>
++
+
+ using namespace Konsole;
+
+@@ -149,6 +151,25 @@
+     mw.viewManager()->loadLayout(m_testDir->filePath(QStringLiteral("test.json")));
+     QCOMPARE(mw.viewManager()->viewHierarchy(), expectedHierarchy);
+ }
++void ViewManagerTest::testDestroyTitleBarWindowWithSibling()
++{
++    const bool previousValue = KonsoleSettings::tabsInTitleBar();
++    KonsoleSettings::setTabsInTitleBar(true);
++
++    auto *closingWindow = new MainWindow();
++    auto *survivingWindow = new MainWindow();
++    QPointer<MainWindow> survivor(survivingWindow);
++    QVERIFY(closingWindow->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++    QVERIFY(survivingWindow->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++
++    delete closingWindow;
++
++    QVERIFY(survivor);
++    QVERIFY(survivor->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++    KonsoleSettings::setTabsInTitleBar(previousValue);
++    delete survivingWindow;
++}
++
+
+ void ViewManagerTest::testContainerContextSelection_data()
+ {
+diff --git a/src/autotests/ViewManagerTest.cpp.orig b/src/autotests/ViewManagerTest.cpp.orig
+index 333333333..444444444 100644
+--- a/src/autotests/ViewManagerTest.cpp.orig
++++ b/src/autotests/ViewManagerTest.cpp.orig
+@@ -0,0 +1,345 @@
++/*
++    SPDX-FileCopyrightText: 2025 Akseli Lahtinen <akselmo@akselmo.dev>
++
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#include "ViewManagerTest.h"
++#include <QFile>
++#include <QTest>
++
++#include "../KonsoleSettings.h"
++#include "../MainWindow.h"
++#include "../ViewManager.h"
++#include "../containers/ContainerSessionState.h"
++#include "../containers/IContainerDetector.h"
++#include "../profile/Profile.h"
++#include "../profile/ProfileManager.h"
++#include "../session/Session.h"
++#include "../session/SessionController.h"
++#include "../widgets/ViewContainer.h"
++#include <QSignalSpy>
++#include <QStandardPaths>
++
++using namespace Konsole;
++
++namespace
++{
++class ProfilePropertyGuard
++{
++public:
++    ProfilePropertyGuard(Profile::Ptr profile, Profile::Property property)
++        : m_profile(std::move(profile))
++        , m_property(property)
++        , m_value(m_profile->property<QVariant>(property))
++    {
++    }
++
++    ~ProfilePropertyGuard()
++    {
++        m_profile->setProperty(m_property, m_value);
++    }
++
++private:
++    Profile::Ptr m_profile;
++    Profile::Property m_property;
++    QVariant m_value;
++};
++
++class TestContainerDetector : public IContainerDetector
++{
++public:
++    explicit TestContainerDetector(QString type = QStringLiteral("distrobox"), QObject *parent = nullptr)
++        : IContainerDetector(parent)
++        , m_type(std::move(type))
++    {
++    }
++
++    QString typeId() const override
++    {
++        return m_type;
++    }
++
++    QString displayName() const override
++    {
++        return QStringLiteral("Distrobox");
++    }
++
++    QString iconName() const override
++    {
++        return QStringLiteral("distrobox");
++    }
++
++    std::optional<ContainerInfo> detect(int) const override
++    {
++        return std::nullopt;
++    }
++
++    QStringList entryCommand(const QString &containerName) const override
++    {
++        return {QStringLiteral("distrobox"), QStringLiteral("enter"), containerName};
++    }
++
++    void startListContainers() override
++    {
++        Q_EMIT listContainersFinished({});
++    }
++
++private:
++    QString m_type;
++};
++
++ContainerInfo containerInfo(const IContainerDetector *detector, const QString &name)
++{
++    return ContainerInfo{.detector = detector, .name = name, .displayName = name, .iconName = detector->iconName(), .hostPid = std::nullopt};
++}
++
++QString containerKey(const ContainerInfo &container)
++{
++    return container.isValid() ? container.detector->typeId() + QLatin1Char(':') + container.name : QString();
++}
++}
++
++void ViewManagerTest::initTestCase()
++{
++    QStandardPaths::setTestModeEnabled(true);
++    m_testDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + QDir::separator() + QStringLiteral("konsoleviewmanagertest-XXXXXX"));
++    QVERIFY(m_testDir->isValid());
++}
++
++void ViewManagerTest::cleanup()
++{
++    KonsoleSettings::setShowContainerTabColor(true);
++    KonsoleSettings::setShowContainerStatusBar(true);
++}
++
++void ViewManagerTest::testSaveLayout()
++{
++    // Single tab:
++    // - Horizontally split view, with one view that is vertically split
++    // The numeric values mean the view number, which is not relevant for this test, since we create new views
++    QStringList expectedHierarchy = {QStringLiteral("(0)[0|(1){1|2}]")};
++
++    auto mw = MainWindow();
++    mw.viewManager()->newSession(mw.viewManager()->defaultProfile(), m_testDir->path());
++    mw.viewManager()->splitLeftRight();
++    mw.viewManager()->splitTopBottom();
++
++    mw.viewManager()->saveLayout(m_testDir->filePath(QStringLiteral("test.json")));
++    QCOMPARE(mw.viewManager()->viewHierarchy(), expectedHierarchy);
++
++    QFile layoutFile(m_testDir->filePath(QStringLiteral("test.json")));
++    QVERIFY(layoutFile.exists());
++}
++
++void ViewManagerTest::testLoadLayout()
++{
++    // Two tabs:
++    // - First tab: Has only single view. We expect the layout to be opened in new tab.
++    // - Second tab: Horizontally split view, with one view that is vertically split
++    // The numeric values mean the view number, which is not relevant for this test, since we create new views
++    QStringList expectedHierarchy = {QStringLiteral("(2)[3]"), QStringLiteral("(3)[4|(4){5|6}]")};
++
++    auto mw = MainWindow();
++    mw.viewManager()->newSession(mw.viewManager()->defaultProfile(), m_testDir->path());
++
++    QFile layoutFile(m_testDir->filePath(QStringLiteral("test.json")));
++    QVERIFY(layoutFile.exists());
++
++    mw.viewManager()->loadLayout(m_testDir->filePath(QStringLiteral("test.json")));
++    QCOMPARE(mw.viewManager()->viewHierarchy(), expectedHierarchy);
++}
++
++void ViewManagerTest::testContainerContextSelection_data()
++{
++    QTest::addColumn<bool>("inheritContext");
++    QTest::addColumn<QString>("activeContainerKey");
++    QTest::addColumn<QString>("profileContainerKey");
++    QTest::addColumn<QString>("expectedContainerKey");
++
++    QTest::newRow("host-default") << false << QString() << QString() << QString();
++    QTest::newRow("profile-container") << false << QStringLiteral("toolbox:active") << QStringLiteral("distrobox:profile")
++                                       << QStringLiteral("distrobox:profile");
++    QTest::newRow("inherit-host-falls-back-to-profile") << true << QString() << QStringLiteral("distrobox:profile") << QStringLiteral("distrobox:profile");
++    QTest::newRow("inherit-active") << true << QStringLiteral("toolbox:active") << QString() << QStringLiteral("toolbox:active");
++    QTest::newRow("inherit-wins-over-profile") << true << QStringLiteral("toolbox:active") << QStringLiteral("distrobox:profile")
++                                               << QStringLiteral("toolbox:active");
++}
++
++void ViewManagerTest::testContainerContextSelection()
++{
++    QFETCH(bool, inheritContext);
++    QFETCH(QString, activeContainerKey);
++    QFETCH(QString, profileContainerKey);
++    QFETCH(QString, expectedContainerKey);
++
++    TestContainerDetector toolboxDetector(QStringLiteral("toolbox"));
++    MainWindow mw;
++    auto *manager = mw.viewManager();
++
++    if (!activeContainerKey.isEmpty()) {
++        Profile::Ptr activeProfile(new Profile);
++        Session *activeSession = manager->createSession(activeProfile);
++        activeSession->setContainerContext(containerInfo(&toolboxDetector, activeContainerKey.section(QLatin1Char(':'), 1)));
++        manager->activeContainer()->addView(manager->createView(activeSession));
++    }
++
++    Profile::Ptr profile(new Profile);
++    profile->setProperty(Profile::InheritContainerContext, inheritContext);
++    profile->setProperty(Profile::ContainerName, profileContainerKey);
++
++    Session *session = manager->createSession(profile);
++    QCOMPARE(containerKey(session->containerContext()), expectedContainerKey);
++}
++
++void ViewManagerTest::testExplicitContainerOverridesAutomaticContext()
++{
++    TestContainerDetector toolboxDetector(QStringLiteral("toolbox"));
++    TestContainerDetector distroboxDetector(QStringLiteral("distrobox"));
++    MainWindow mw;
++    auto *manager = mw.viewManager();
++    const Profile::Ptr defaultProfile = ProfileManager::instance()->defaultProfile();
++    const ProfilePropertyGuard inheritGuard(defaultProfile, Profile::InheritContainerContext);
++    const ProfilePropertyGuard containerGuard(defaultProfile, Profile::ContainerName);
++
++    defaultProfile->setProperty(Profile::InheritContainerContext, true);
++    defaultProfile->setProperty(Profile::ContainerName, QStringLiteral("distrobox:profile"));
++    Session *activeSession = manager->createSession(defaultProfile);
++    activeSession->setContainerContext(containerInfo(&toolboxDetector, QStringLiteral("active")));
++    manager->activeContainer()->addView(manager->createView(activeSession));
++
++    const ContainerInfo explicitContainer = containerInfo(&distroboxDetector, QStringLiteral("explicit"));
++    const QList<Session *> previousSessionList = manager->sessions();
++    const QSet<Session *> previousSessions(previousSessionList.cbegin(), previousSessionList.cend());
++    QVERIFY(QMetaObject::invokeMethod(&mw, "newInContainer", Qt::DirectConnection, Q_ARG(Konsole::ContainerInfo, explicitContainer)));
++    const QList<Session *> newSessionList = manager->sessions();
++    const QSet<Session *> newSessions(newSessionList.cbegin(), newSessionList.cend());
++    const QSet<Session *> addedSessions = newSessions - previousSessions;
++    QCOMPARE(addedSessions.size(), 1);
++    QCOMPARE(containerKey((*addedSessions.cbegin())->containerContext()), QStringLiteral("distrobox:explicit"));
++}
++
++void ViewManagerTest::testExplicitHostOverridesAutomaticContext()
++{
++    TestContainerDetector toolboxDetector(QStringLiteral("toolbox"));
++    MainWindow mw;
++    auto *manager = mw.viewManager();
++    const Profile::Ptr defaultProfile = ProfileManager::instance()->defaultProfile();
++    const ProfilePropertyGuard inheritGuard(defaultProfile, Profile::InheritContainerContext);
++    const ProfilePropertyGuard containerGuard(defaultProfile, Profile::ContainerName);
++
++    defaultProfile->setProperty(Profile::InheritContainerContext, true);
++    defaultProfile->setProperty(Profile::ContainerName, QStringLiteral("distrobox:profile"));
++    Session *activeSession = manager->createSession(defaultProfile);
++    activeSession->setContainerContext(containerInfo(&toolboxDetector, QStringLiteral("active")));
++    manager->activeContainer()->addView(manager->createView(activeSession));
++
++    const QList<Session *> previousSessionList = manager->sessions();
++    const QSet<Session *> previousSessions(previousSessionList.cbegin(), previousSessionList.cend());
++    QVERIFY(QMetaObject::invokeMethod(&mw, "newInContainer", Qt::DirectConnection, Q_ARG(Konsole::ContainerInfo, ContainerInfo{})));
++    const QList<Session *> newSessionList = manager->sessions();
++    const QSet<Session *> newSessions(newSessionList.cbegin(), newSessionList.cend());
++    const QSet<Session *> addedSessions = newSessions - previousSessions;
++    QCOMPARE(addedSessions.size(), 1);
++    QVERIFY(!(*addedSessions.cbegin())->containerContext().isValid());
++}
++
++void ViewManagerTest::testContainerMenuLaunchKeepsPendingColor()
++{
++    auto mw = MainWindow();
++
++    TestContainerDetector detector;
++    ContainerInfo container;
++    container.detector = &detector;
++    container.name = QStringLiteral("codex");
++    container.displayName = QStringLiteral("codex");
++    container.iconName = QStringLiteral("distrobox");
++
++    const bool invoked = QMetaObject::invokeMethod(&mw, "newInContainer", Qt::DirectConnection, Q_ARG(Konsole::ContainerInfo, container));
++    QVERIFY(invoked);
++
++    auto *controller = mw.viewManager()->activeViewController();
++    QVERIFY(controller != nullptr);
++    Session *session = controller->session();
++    QVERIFY(session != nullptr);
++
++    const QString key = QStringLiteral("%1:%2").arg(detector.typeId(), container.name);
++    QCOMPARE(session->property(ContainerSessionState::PendingContainerKeyProperty).toString(), key);
++    QCOMPARE(session->color(), ContainerSessionState::colorForContainerKey(key));
++
++    // Simulate transient host-side process state before in-container shell is confirmed.
++    session->setContainerContext(ContainerInfo{});
++    QCOMPARE(session->property(ContainerSessionState::PendingContainerKeyProperty).toString(), key);
++    QCOMPARE(session->color(), ContainerSessionState::colorForContainerKey(key));
++
++    // Once container detection confirms context, pending state is cleared.
++    session->setContainerContext(container);
++    QCOMPARE(session->property(ContainerSessionState::PendingContainerKeyProperty).toString(), QString());
++    QCOMPARE(session->color(), ContainerSessionState::colorForContainerKey(key));
++}
++
++void ViewManagerTest::testContainerTabColorSettingHidesAutoColor()
++{
++    auto mw = MainWindow();
++
++    TestContainerDetector detector;
++    ContainerInfo container;
++    container.detector = &detector;
++    container.name = QStringLiteral("fedora-41");
++    container.displayName = QStringLiteral("fedora-41");
++    container.iconName = QStringLiteral("distrobox");
++
++    const bool invoked = QMetaObject::invokeMethod(&mw, "newInContainer", Qt::DirectConnection, Q_ARG(Konsole::ContainerInfo, container));
++    QVERIFY(invoked);
++
++    Session *session = mw.viewManager()->activeViewController()->session();
++    auto *viewContainer = mw.viewManager()->activeContainer();
++
++    QVERIFY(!session->isTabColorSetByUser());
++    QVERIFY(session->color().isValid());
++
++    QSignalSpy colorSpy(viewContainer, &TabbedViewContainer::setColor);
++
++    // Setting ON: config refresh must emit the container color
++    KonsoleSettings::setShowContainerTabColor(true);
++    Q_EMIT KonsoleSettings::self()->configChanged();
++    QVERIFY(!colorSpy.isEmpty());
++    QVERIFY(colorSpy.last().at(1).value<QColor>().isValid());
++
++    colorSpy.clear();
++
++    // Setting OFF: config refresh must suppress the auto color
++    KonsoleSettings::setShowContainerTabColor(false);
++    Q_EMIT KonsoleSettings::self()->configChanged();
++    QVERIFY(!colorSpy.isEmpty());
++    QVERIFY(!colorSpy.last().at(1).value<QColor>().isValid());
++
++    KonsoleSettings::setShowContainerTabColor(true);
++}
++
++void ViewManagerTest::testContainerTabColorSettingPreservesUserColor()
++{
++    auto mw = MainWindow();
++    mw.viewManager()->newSession(mw.viewManager()->defaultProfile(), m_testDir->path());
++
++    Session *session = mw.viewManager()->activeViewController()->session();
++    auto *viewContainer = mw.viewManager()->activeContainer();
++
++    session->setColor(QColor(Qt::red));
++    session->tabColorSetByUser(true);
++
++    QSignalSpy colorSpy(viewContainer, &TabbedViewContainer::setColor);
++
++    // Setting OFF must NOT suppress a user-explicitly-set color
++    KonsoleSettings::setShowContainerTabColor(false);
++    Q_EMIT KonsoleSettings::self()->configChanged();
++    QVERIFY(!colorSpy.isEmpty());
++    QCOMPARE(colorSpy.last().at(1).value<QColor>(), QColor(Qt::red));
++
++    KonsoleSettings::setShowContainerTabColor(true);
++    session->tabColorSetByUser(false);
++}
++
++QTEST_MAIN(ViewManagerTest)
++
++#include "moc_ViewManagerTest.cpp"
+diff --git a/src/autotests/ViewManagerTest.h b/src/autotests/ViewManagerTest.h
+index 333333333..444444444 100644
+--- a/src/autotests/ViewManagerTest.h
++++ b/src/autotests/ViewManagerTest.h
+@@ -21,6 +21,7 @@
+ private Q_SLOTS:
+     void initTestCase();
+     void cleanup();
++    void testDestroyTitleBarWindowWithSibling();
+     void testSaveLayout();
+     void testLoadLayout();
+     void testContainerContextSelection_data();
 diff --git a/src/settings/GeneralSettings.cpp b/src/settings/GeneralSettings.cpp
-index ed41a4249..7a1788db9 100644
+index 333333333..444444444 100644
 --- a/src/settings/GeneralSettings.cpp
 +++ b/src/settings/GeneralSettings.cpp
 @@ -6,6 +6,7 @@
- 
+
  // Own
  #include "GeneralSettings.h"
 +#include "KonsoleSettings.h"
  #include "config-konsole.h"
- 
+
  #include <KMessageBox>
-@@ -16,6 +17,24 @@ GeneralSettings::GeneralSettings(QWidget *aParent)
+@@ -16,6 +17,24 @@
      : QWidget(aParent)
  {
      setupUi(this);
@@ -603,7 +1033,7 @@ index ed41a4249..7a1788db9 100644
      kcfg_ShowProgressInTaskBar->hide();
  #endif
 diff --git a/src/settings/GeneralSettings.ui b/src/settings/GeneralSettings.ui
-index d6a13ceba..1ce7e86a4 100644
+index 333333333..444444444 100644
 --- a/src/settings/GeneralSettings.ui
 +++ b/src/settings/GeneralSettings.ui
 @@ -271,17 +271,30 @@
@@ -616,13 +1046,13 @@ index d6a13ceba..1ce7e86a4 100644
 -         <horstretch>0</horstretch>
 -         <verstretch>0</verstretch>
 -        </sizepolicy>
--       </property>
--       <property name="text">
--        <string>Show window title on the titlebar</string>
 +      <layout class="QVBoxLayout">
 +       <property name="spacing">
 +        <number>6</number>
         </property>
+-       <property name="text">
+-        <string>Show window title on the titlebar</string>
+-       </property>
 -      </widget>
 +       <item>
 +        <widget class="QCheckBox" name="kcfg_ShowWindowTitleOnTitleBar">
@@ -668,7 +1098,7 @@ index d6a13ceba..1ce7e86a4 100644
          <string>Remove window titlebar and frame</string>
         </property>
 diff --git a/src/settings/konsole.kcfg b/src/settings/konsole.kcfg
-index 8ddc29b10..1d829b6cc 100644
+index 333333333..444444444 100644
 --- a/src/settings/konsole.kcfg
 +++ b/src/settings/konsole.kcfg
 @@ -18,6 +18,11 @@
@@ -684,13 +1114,13 @@ index 8ddc29b10..1d829b6cc 100644
        <label>Enable menu accelerators</label>
        <tooltip>Allow users to access top menu through Alt+Key combination</tooltip>
 diff --git a/src/terminalDisplay/TerminalDisplay.cpp b/src/terminalDisplay/TerminalDisplay.cpp
-index 8b843347e..d633b3ebc 100644
+index 333333333..444444444 100644
 --- a/src/terminalDisplay/TerminalDisplay.cpp
 +++ b/src/terminalDisplay/TerminalDisplay.cpp
-@@ -439,6 +439,32 @@ void TerminalDisplay::setWallpaper(const ColorSchemeWallpaper::Ptr &p)
+@@ -439,6 +439,32 @@
      _wallpaper = p;
  }
- 
+
 +void TerminalDisplay::drawTitleBarBackground(QPainter &painter, const QRect &rect) const
 +{
 +    const bool useOpacity = window() && window()->testAttribute(Qt::WA_TranslucentBackground);
@@ -721,54 +1151,377 @@ index 8b843347e..d633b3ebc 100644
  {
      _screenWindow->scrollBy(mode, amount, _scrollBar->scrollFullPage());
 diff --git a/src/terminalDisplay/TerminalDisplay.h b/src/terminalDisplay/TerminalDisplay.h
-index f7900ef8e..3571129cb 100644
+index 333333333..444444444 100644
 --- a/src/terminalDisplay/TerminalDisplay.h
 +++ b/src/terminalDisplay/TerminalDisplay.h
 @@ -13,6 +13,8 @@
  #include <QPointer>
  #include <QWidget>
- 
+
 +class QPainter;
 +
  #include <memory>
- 
+
  // Konsole
-@@ -99,6 +101,7 @@ public:
- 
+@@ -99,6 +101,7 @@
+
      /** Sets the background picture */
      void setWallpaper(const ColorSchemeWallpaper::Ptr &p);
 +    void drawTitleBarBackground(QPainter &painter, const QRect &rect) const;
- 
+
      /**
       * Returns the display's filter chain.  When the image for the display is updated,
+diff --git a/src/widgets/DetachableTabBar.cpp b/src/widgets/DetachableTabBar.cpp
+index 333333333..444444444 100644
+--- a/src/widgets/DetachableTabBar.cpp
++++ b/src/widgets/DetachableTabBar.cpp
+@@ -7,8 +7,18 @@
+ #include "DetachableTabBar.h"
+ #include "KonsoleSettings.h"
+ #include "widgets/ViewContainer.h"
++#include "MainWindow.h"
+
+ #include <QApplication>
++#include <QDrag>
++#include <QDragEnterEvent>
++#include <QDragMoveEvent>
++#include <QDragLeaveEvent>
++#include <QDropEvent>
++#include <QMimeData>
++#include <QPixmap>
++#include <QPointer>
++#include <QKeyEvent>
+ #include <QMimeData>
+ #include <QMouseEvent>
+
+@@ -19,6 +29,36 @@
+
+ namespace Konsole
+ {
++namespace
++{
++void clearAllTabDropIndicators()
++{
++    for (QWidget *topLevel : QApplication::topLevelWidgets()) {
++        const auto tabBars = topLevel->findChildren<DetachableTabBar *>();
++        for (DetachableTabBar *tabBar : tabBars) {
++            if (tabBar->property("konsoleExternalDropIndex").isValid()) {
++                tabBar->setProperty("konsoleExternalDropIndex", QVariant());
++                tabBar->update();
++            }
++        }
++    }
++}
++
++class DragCancelFilter final : public QObject
++{
++public:
++    bool canceled = false;
++
++    bool eventFilter(QObject *, QEvent *event) override
++    {
++        if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
++            canceled = true;
++        }
++        return false;
++    }
++};
++}
++
+ DetachableTabBar::DetachableTabBar(QWidget *parent)
+     : QTabBar(parent)
+     , dragType(DragType::NONE)
+@@ -27,6 +67,15 @@
+     , _activityColor(QColor::Invalid)
+ {
+     setAcceptDrops(true);
++    connect(this, &QTabBar::tabMoved, this, [this](int from, int to) {
++        if (dragTabIndex == from) {
++            dragTabIndex = to;
++        } else if (from < to && dragTabIndex > from && dragTabIndex <= to) {
++            --dragTabIndex;
++        } else if (to < from && dragTabIndex >= to && dragTabIndex < from) {
++            ++dragTabIndex;
++        }
++    });
+     setElideMode(Qt::TextElideMode::ElideLeft);
+     KAcceleratorManager::setNoAccel(this);
+ }
+@@ -80,11 +129,67 @@
+ void DetachableTabBar::mousePressEvent(QMouseEvent *event)
+ {
+     QTabBar::mousePressEvent(event);
++    dragTabIndex = event->button() == Qt::LeftButton ? tabAt(event->pos()) : -1;
++    dragStartPosition = event->pos();
++    draggingTab = false;
++    suppressDragRelease = false;
+     _containers = window()->findChildren<Konsole::TabbedViewContainer *>();
+ }
+
+ void DetachableTabBar::mouseMoveEvent(QMouseEvent *event)
+ {
++    if (dragTabIndex >= 0 && (event->buttons() & Qt::LeftButton)
++        && (event->pos() - dragStartPosition).manhattanLength() >= QApplication::startDragDistance()
++        && !contentsRect().contains(event->pos())) {
++        // Finish any in-bar move before QDrag takes over. QTabBar keeps a
++        // pressed index, drag offset and moving-tab widget until its release
++        // handler runs; QDrag may consume the physical release instead.
++        const int sourceIndex = dragTabIndex;
++        if (sourceIndex >= 0 && sourceIndex < count()) {
++            const QPoint releasePosition = tabRect(sourceIndex).center();
++            QMouseEvent releaseEvent(QEvent::MouseButtonRelease,
++                                     QPointF(releasePosition),
++                                     QPointF(mapToGlobal(releasePosition)),
++                                     Qt::LeftButton,
++                                     Qt::NoButton,
++                                     event->modifiers());
++            QTabBar::mouseReleaseEvent(&releaseEvent);
++        }
++        draggingTab = true;
++        auto *mimeData = new QMimeData;
++        mimeData->setData(QStringLiteral("konsole/tabbed_view"), QByteArray::number(qApp->applicationPid()));
++        mimeData->setData(QStringLiteral("konsole/tab_source_window"),
++                          QByteArray::number(reinterpret_cast<quintptr>(window())));
++        mimeData->setData(QStringLiteral("konsole/tab_source_index"), QByteArray::number(sourceIndex));
++        QDrag drag(qApp);
++        drag.setMimeData(mimeData);
++        const QPixmap tabPixmap = grab(tabRect(sourceIndex));
++        if (!tabPixmap.isNull()) {
++            drag.setPixmap(tabPixmap);
++            drag.setHotSpot(event->pos() - tabRect(sourceIndex).topLeft());
++        }
++        QPointer<DetachableTabBar> self(this);
++        suppressDragRelease = true;
++        DragCancelFilter cancelFilter;
++        qApp->installEventFilter(&cancelFilter);
++        const Qt::DropAction result = drag.exec(Qt::MoveAction);
++        qApp->removeEventFilter(&cancelFilter);
++        clearAllTabDropIndicators();
++        if (!self) {
++            return;
++        }
++        const bool releasedOnDesktop = result == Qt::IgnoreAction && !cancelFilter.canceled
++            && drag.target() == nullptr && qApp->topLevelAt(QCursor::pos()) == nullptr;
++        self->dragTabIndex = -1;
++        self->draggingTab = false;
++        self->updateGeometry();
++        self->update();
++        if (releasedOnDesktop && sourceIndex >= 0 && sourceIndex < self->count()) {
++            Q_EMIT self->detachTab(sourceIndex);
++        }
++        event->accept();
++        return;
++    }
+     QTabBar::mouseMoveEvent(event);
+     auto widgetAtPos = qApp->topLevelAt(event->globalPosition().toPoint());
+     if (widgetAtPos != nullptr) {
+@@ -100,10 +205,6 @@
+             }
+         }
+     } else if (!contentsRect().adjusted(-30, -30, 30, 30).contains(event->pos())) {
+-        // Don't let it detach the last tab.
+-        if (count() == 1) {
+-            return;
+-        }
+         if (dragType != DragType::OUTSIDE) {
+             dragType = DragType::OUTSIDE;
+             setCursor(QCursor(Qt::DragCopyCursor));
+@@ -113,6 +214,15 @@
+
+ void DetachableTabBar::mouseReleaseEvent(QMouseEvent *event)
+ {
++    if (event->button() == Qt::LeftButton && suppressDragRelease) {
++        // The native movable-tab state was already finalized before QDrag.
++        suppressDragRelease = false;
++        dragTabIndex = -1;
++        draggingTab = false;
++        updateGeometry();
++        update();
++        return;
++    }
+     // Block signals on middle mouse release, to prevent QTabBar's own handling
+     // closing the tab, which is not configurable.
+     const bool signalsWereBlocked = blockSignals(event->button() == Qt::MiddleButton);
+@@ -137,15 +247,15 @@
+
+     setCursor(_originalCursor);
+
+-    if (contentsRect().adjusted(-30, -30, 30, 30).contains(event->pos())) {
++    dragTabIndex = -1;
++    if (draggingTab || contentsRect().adjusted(-30, -30, 30, 30).contains(event->pos())) {
++        draggingTab = false;
+         return;
+     }
+
+     auto widgetAtPos = qApp->topLevelAt(event->globalPosition().toPoint());
+     if (widgetAtPos == nullptr) {
+-        if (count() != 1) {
+-            Q_EMIT detachTab(currentIndex());
+-        }
++        Q_EMIT detachTab(currentIndex());
+     } else if (window() != widgetAtPos->window()) {
+         if (_containers.size() == 1 || count() > 1) {
+             Q_EMIT moveTabToWindow(currentIndex(), widgetAtPos);
+@@ -162,7 +272,7 @@
+
+ void DetachableTabBar::dragEnterEvent(QDragEnterEvent *event)
+ {
+-    const auto dragId = QStringLiteral("konsole/terminal_display");
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
+     if (!event->mimeData()->hasFormat(dragId)) {
+         return;
+     }
+@@ -171,17 +281,88 @@
+     if (qApp->applicationPid() != other_pid) {
+         return;
+     }
++    event->setDropAction(Qt::MoveAction);
+     event->accept();
+ }
+
+ void DetachableTabBar::dragMoveEvent(QDragMoveEvent *event)
+ {
+-    int tabIdx = tabAt(event->position().toPoint());
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
++    if (!event->mimeData()->hasFormat(dragId)
++        || event->mimeData()->data(dragId).toInt() != qApp->applicationPid()) {
++        event->ignore();
++        return;
++    }
++    event->setDropAction(Qt::MoveAction);
++    event->accept();
++    const int tabIdx = tabAt(event->position().toPoint());
++    int insertionIndex = count();
++    if (tabIdx >= 0) {
++        const bool before = layoutDirection() == Qt::RightToLeft
++            ? event->position().x() > tabRect(tabIdx).center().x()
++            : event->position().x() < tabRect(tabIdx).center().x();
++        insertionIndex = before ? tabIdx : tabIdx + 1;
++    }
++    setProperty("konsoleExternalDropIndex", insertionIndex);
++    update();
+     if (tabIdx != -1) {
+         setCurrentIndex(tabIdx);
+     }
+ }
+
++void DetachableTabBar::dragLeaveEvent(QDragLeaveEvent *event)
++{
++    setProperty("konsoleExternalDropIndex", QVariant());
++    update();
++    event->accept();
++}
++
++bool DetachableTabBar::transferTabDrop(const QMimeData *mimeData, QWidget *targetWindow, int targetIndex)
++{
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
++    const bool validDrag = mimeData && mimeData->hasFormat(dragId)
++        && mimeData->data(dragId).toInt() == qApp->applicationPid()
++        && mimeData->hasFormat(QStringLiteral("konsole/tab_source_window"))
++        && mimeData->hasFormat(QStringLiteral("konsole/tab_source_index"));
++    const quintptr sourceWindowId = validDrag
++        ? mimeData->data(QStringLiteral("konsole/tab_source_window")).toULongLong()
++        : 0;
++    QWidget *sourceWindow = nullptr;
++    if (sourceWindowId) {
++        for (QWidget *candidate : QApplication::topLevelWidgets()) {
++            if (reinterpret_cast<quintptr>(candidate) == sourceWindowId) {
++                sourceWindow = candidate;
++                break;
++            }
++        }
++    }
++    const int sourceIndex = validDrag ? mimeData->data(QStringLiteral("konsole/tab_source_index")).toInt() : -1;
++    auto *sourceContainer = sourceWindow ? sourceWindow->findChild<TabbedViewContainer *>() : nullptr;
++    return sourceContainer && sourceWindow != targetWindow && sourceIndex >= 0
++        && sourceContainer->moveTabToWindow(sourceIndex, targetWindow, targetIndex);
++}
++
++void DetachableTabBar::dropEvent(QDropEvent *event)
++{
++    const QPoint position = event->position().toPoint();
++    const int tabIndex = tabAt(position);
++    int targetIndex = count();
++    if (tabIndex >= 0) {
++        const bool before = layoutDirection() == Qt::RightToLeft
++            ? position.x() > tabRect(tabIndex).center().x()
++            : position.x() < tabRect(tabIndex).center().x();
++        targetIndex = before ? tabIndex : tabIndex + 1;
++    }
++    if (transferTabDrop(event->mimeData(), window(), targetIndex)) {
++        event->setDropAction(Qt::MoveAction);
++        event->accept();
++    } else {
++        event->ignore();
++    }
++    setProperty("konsoleExternalDropIndex", QVariant());
++    update();
++}
++
+ void DetachableTabBar::paintEvent(QPaintEvent *event)
+ {
+     QTabBar::paintEvent(event);
 diff --git a/src/widgets/DetachableTabBar.h b/src/widgets/DetachableTabBar.h
-index d1d3bc5c1..aba5d39a0 100644
+index 333333333..444444444 100644
 --- a/src/widgets/DetachableTabBar.h
 +++ b/src/widgets/DetachableTabBar.h
-@@ -10,6 +10,8 @@
+@@ -10,9 +10,14 @@
  #include <QCursor>
  #include <QTabBar>
- 
+
 +#include "konsoleprivate_export.h"
 +
  #include <optional>
- 
+
  class QColor;
-@@ -24,7 +26,7 @@ struct DetachableTabData {
++class QDragLeaveEvent;
++class QMimeData;
++class QMouseEvent;
+ class QPaintEvent;
+
+ namespace Konsole
+@@ -24,7 +29,7 @@
      std::optional<int> progress;
  };
- 
+
 -class DetachableTabBar : public QTabBar
 +class KONSOLEPRIVATE_EXPORT DetachableTabBar : public QTabBar
  {
      Q_OBJECT
  public:
+@@ -41,6 +46,7 @@
+     void setActivityColor(int idx, const QColor &color);
+
+     void setProgress(int idx, const std::optional<int> &progress);
++    bool transferTabDrop(const QMimeData *mimeData, QWidget *targetWindow, int targetIndex);
+
+ Q_SIGNALS:
+     void detachTab(int index);
+@@ -55,6 +61,8 @@
+     void mouseDoubleClickEvent(QMouseEvent *event) override;
+     void dragEnterEvent(QDragEnterEvent *event) override;
+     void dragMoveEvent(QDragMoveEvent *event) override;
++    void dragLeaveEvent(QDragLeaveEvent *event) override;
++    void dropEvent(QDropEvent *event) override;
+     void paintEvent(QPaintEvent *event) override;
+
+ private:
+@@ -64,6 +72,10 @@
+     QCursor _originalCursor;
+     QList<TabbedViewContainer *> _containers;
+     int tabId;
++    int dragTabIndex = -1;
++    QPoint dragStartPosition;
++    bool draggingTab = false;
++    bool suppressDragRelease = false;
+     QColor _activityColor;
+ };
+ }
 diff --git a/src/widgets/ExperimentalTitleBar.cpp b/src/widgets/ExperimentalTitleBar.cpp
-new file mode 100644
-index 000000000..82ad48128
---- /dev/null
+index 333333333..444444444 100644
+--- a/src/widgets/ExperimentalTitleBar.cpp
 +++ b/src/widgets/ExperimentalTitleBar.cpp
-@@ -0,0 +1,751 @@
+@@ -0,0 +1,905 @@
 +/*
 +    SPDX-FileCopyrightText: 2026 KDE Contributors
 +    SPDX-License-Identifier: GPL-2.0-or-later
@@ -785,13 +1538,19 @@ index 000000000..82ad48128
 +#include <QApplication>
 +#include <QBoxLayout>
 +#include <QDebug>
++#include <QDragEnterEvent>
++#include <QDragMoveEvent>
++#include <QDragLeaveEvent>
++#include <QDropEvent>
 +#include <QHBoxLayout>
 +#include <QLayout>
 +#include <QMenu>
 +#include <QMouseEvent>
++#include <QMimeData>
 +#include <QPainter>
 +#include <QPainterPath>
 +#include <QProxyStyle>
++#include <QPointer>
 +#include <QResizeEvent>
 +#include <QSet>
 +#include <QStandardPaths>
@@ -802,6 +1561,7 @@ index 000000000..82ad48128
 +#include <QToolBar>
 +#include <QToolButton>
 +#include <QWindow>
++#include <algorithm>
 +
 +#include <memory>
 +
@@ -1077,7 +1837,98 @@ index 000000000..82ad48128
 +        return size;
 +    }
 +
++    int insertionIndexAtGlobalPosition(const QPoint &globalPosition) const
++    {
++        if (count() == 0) {
++            return 0;
++        }
++        const QPoint position = mapFromGlobal(globalPosition);
++        const int index = tabAt(position);
++        if (index < 0) {
++            return position.x() < tabRect(0).left() ? 0 : count();
++        }
++        const QRect tab = tabRect(index);
++        const bool before = layoutDirection() == Qt::RightToLeft ? position.x() > tab.center().x() : position.x() < tab.center().x();
++        return before ? index : index + 1;
++    }
++
++    void setExternalDropIndex(int index)
++    {
++        setProperty("konsoleExternalDropIndex", index);
++        update();
++    }
++
++protected:
++    void mouseMoveEvent(QMouseEvent *event) override
++    {
++        QPointer<CompactTitleBarTabBar> self(this);
++        DetachableTabBar::mouseMoveEvent(event);
++        if (self) {
++            self->updateExternalDropTarget(event->globalPosition().toPoint());
++        }
++    }
++
++    void mouseReleaseEvent(QMouseEvent *event) override
++    {
++        updateExternalDropTarget(event->globalPosition().toPoint());
++        DetachableTabBar::mouseReleaseEvent(event);
++        clearExternalDropTarget();
++    }
++
++    void leaveEvent(QEvent *event) override
++    {
++        DetachableTabBar::leaveEvent(event);
++        clearExternalDropTarget();
++    }
++
++    void paintEvent(QPaintEvent *event) override
++    {
++        DetachableTabBar::paintEvent(event);
++        bool valid = false;
++        const int dropIndex = property("konsoleExternalDropIndex").toInt(&valid);
++        if (!valid || dropIndex < 0 || count() == 0) {
++            return;
++        }
++        int x = 0;
++        if (layoutDirection() == Qt::RightToLeft) {
++            x = dropIndex == 0 ? tabRect(0).right() : (dropIndex >= count() ? tabRect(count() - 1).left() : tabRect(dropIndex).right());
++        } else {
++            x = dropIndex == 0 ? tabRect(0).left() : (dropIndex >= count() ? tabRect(count() - 1).right() : tabRect(dropIndex).left());
++        }
++        QPainter painter(this);
++        QPen pen(palette().color(QPalette::Highlight), 2);
++        painter.setPen(pen);
++        painter.drawLine(x, 3, x, height() - 3);
++    }
++
 +private:
++    void updateExternalDropTarget(const QPoint &globalPosition)
++    {
++        QWidget *topLevel = qApp->topLevelAt(globalPosition);
++        auto *targetBar = topLevel ? topLevel->findChild<QTabBar *>(QStringLiteral("experimentalTitleBarTabs")) : nullptr;
++        auto *targetTabs = dynamic_cast<CompactTitleBarTabBar *>(targetBar);
++        if (targetTabs == this) {
++            targetTabs = nullptr;
++        }
++        if (m_externalDropTarget && m_externalDropTarget != targetTabs) {
++            m_externalDropTarget->setExternalDropIndex(-1);
++            m_externalDropTarget = nullptr;
++        }
++        if (targetTabs) {
++            m_externalDropTarget = targetTabs;
++            targetTabs->setExternalDropIndex(targetTabs->insertionIndexAtGlobalPosition(globalPosition));
++        }
++    }
++
++    void clearExternalDropTarget()
++    {
++        if (m_externalDropTarget) {
++            m_externalDropTarget->setExternalDropIndex(-1);
++            m_externalDropTarget = nullptr;
++        }
++    }
++
++    QPointer<CompactTitleBarTabBar> m_externalDropTarget;
 +    int m_titleBarTabWidth = PreferredTabWidth;
 +};
 +
@@ -1137,6 +1988,7 @@ index 000000000..82ad48128
 +    setMouseTracking(true);
 +    setAttribute(Qt::WA_TranslucentBackground);
 +    setAttribute(Qt::WA_NoSystemBackground);
++    setAcceptDrops(true);
 +
 +    auto *layout = new QHBoxLayout(this);
 +    d->layout = layout;
@@ -1428,6 +2280,61 @@ index 000000000..82ad48128
 +    update();
 +}
 +
++void ExperimentalTitleBar::dragEnterEvent(QDragEnterEvent *event)
++{
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
++    const int dropLeft = d->tabs->geometry().left();
++    const int dropRight = d->rightButtons.isEmpty() ? width() : d->rightButtons.first()->geometry().left();
++    if (event->mimeData()->hasFormat(dragId)
++        && event->mimeData()->data(dragId).toInt() == qApp->applicationPid()
++        && event->position().x() >= dropLeft && event->position().x() < dropRight) {
++        event->setDropAction(Qt::MoveAction);
++        event->accept();
++    } else {
++        event->ignore();
++    }
++}
++
++void ExperimentalTitleBar::dragMoveEvent(QDragMoveEvent *event)
++{
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
++    const int dropLeft = d->tabs->geometry().left();
++    const int dropRight = d->rightButtons.isEmpty() ? width() : d->rightButtons.first()->geometry().left();
++    if (event->mimeData()->hasFormat(dragId)
++        && event->mimeData()->data(dragId).toInt() == qApp->applicationPid()
++        && event->position().x() >= dropLeft && event->position().x() < dropRight) {
++        d->tabs->setExternalDropIndex(d->tabs->count());
++        event->setDropAction(Qt::MoveAction);
++        event->accept();
++    } else {
++        d->tabs->setExternalDropIndex(-1);
++        event->ignore();
++    }
++}
++
++void ExperimentalTitleBar::dragLeaveEvent(QDragLeaveEvent *event)
++{
++    d->tabs->setExternalDropIndex(-1);
++    event->accept();
++}
++
++void ExperimentalTitleBar::dropEvent(QDropEvent *event)
++{
++    const auto dragId = QStringLiteral("konsole/tabbed_view");
++    const int dropLeft = d->tabs->geometry().left();
++    const int dropRight = d->rightButtons.isEmpty() ? width() : d->rightButtons.first()->geometry().left();
++    const bool inDropArea = event->position().x() >= dropLeft && event->position().x() < dropRight;
++    if (inDropArea && event->mimeData()->hasFormat(dragId)
++        && event->mimeData()->data(dragId).toInt() == qApp->applicationPid()
++        && d->tabs->transferTabDrop(event->mimeData(), window(), d->tabs->count())) {
++        event->setDropAction(Qt::MoveAction);
++        event->accept();
++    } else {
++        event->ignore();
++    }
++    d->tabs->setExternalDropIndex(-1);
++}
++
 +void ExperimentalTitleBar::paintEvent(QPaintEvent *event)
 +{
 +    Q_UNUSED(event)
@@ -1521,11 +2428,10 @@ index 000000000..82ad48128
 +    }
 +}
 diff --git a/src/widgets/ExperimentalTitleBar.h b/src/widgets/ExperimentalTitleBar.h
-new file mode 100644
-index 000000000..94e78793d
---- /dev/null
+index 333333333..444444444 100644
+--- a/src/widgets/ExperimentalTitleBar.h
 +++ b/src/widgets/ExperimentalTitleBar.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,58 @@
 +/*
 +    SPDX-FileCopyrightText: 2026 KDE Contributors
 +    SPDX-License-Identifier: GPL-2.0-or-later
@@ -1540,6 +2446,10 @@ index 000000000..94e78793d
 +
 +class QTabBar;
 +class QPainter;
++class QDragEnterEvent;
++class QDragMoveEvent;
++class QDragLeaveEvent;
++class QDropEvent;
 +
 +namespace Konsole
 +{
@@ -1568,6 +2478,10 @@ index 000000000..94e78793d
 +    void mousePressEvent(QMouseEvent *event) override;
 +    void mouseDoubleClickEvent(QMouseEvent *event) override;
 +    void mouseMoveEvent(QMouseEvent *event) override;
++    void dragEnterEvent(QDragEnterEvent *event) override;
++    void dragMoveEvent(QDragMoveEvent *event) override;
++    void dragLeaveEvent(QDragLeaveEvent *event) override;
++    void dropEvent(QDropEvent *event) override;
 +
 +private:
 +    void updateTabWidth();
@@ -1577,11 +2491,10 @@ index 000000000..94e78793d
 +};
 +}
 diff --git a/src/widgets/ExperimentalTitleBarController.cpp b/src/widgets/ExperimentalTitleBarController.cpp
-new file mode 100644
-index 000000000..d994bb183
---- /dev/null
+index 333333333..444444444 100644
+--- a/src/widgets/ExperimentalTitleBarController.cpp
 +++ b/src/widgets/ExperimentalTitleBarController.cpp
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,308 @@
 +/*
 +    SPDX-FileCopyrightText: 2026 KDE Contributors
 +    SPDX-License-Identifier: GPL-2.0-or-later
@@ -1832,7 +2745,12 @@ index 000000000..d994bb183
 +    if (!m_window) {
 +        return false;
 +    }
-+    if (watched == m_window) {
++    // Keep each application-wide filter scoped to its owning top-level.
++    auto *widget = qobject_cast<QWidget *>(watched);
++    if (!widget || widget->window() != m_window) {
++        return false;
++    }
++    if (widget == m_window) {
 +        switch (event->type()) {
 +        case QEvent::Show:
 +            scheduleMaskUpdate();
@@ -1861,10 +2779,6 @@ index 000000000..d994bb183
 +    if (!m_enabled || m_window->isMaximized() || m_window->isFullScreen()) {
 +        return false;
 +    }
-+    auto *widget = qobject_cast<QWidget *>(watched);
-+    if (!widget || widget->window() != m_window) {
-+        return false;
-+    }
 +    if (m_titleBar && (widget == m_titleBar || m_titleBar->isAncestorOf(widget))) {
 +        return false;
 +    }
@@ -1890,9 +2804,8 @@ index 000000000..d994bb183
 +    return false;
 +}
 diff --git a/src/widgets/ExperimentalTitleBarController.h b/src/widgets/ExperimentalTitleBarController.h
-new file mode 100644
-index 000000000..368ff04c6
---- /dev/null
+index 333333333..444444444 100644
+--- a/src/widgets/ExperimentalTitleBarController.h
 +++ b/src/widgets/ExperimentalTitleBarController.h
 @@ -0,0 +1,48 @@
 +/*
@@ -1944,21 +2857,129 @@ index 000000000..368ff04c6
 +};
 +}
 diff --git a/src/widgets/ViewContainer.cpp b/src/widgets/ViewContainer.cpp
-index d9884ccba..dd726a356 100644
+index 333333333..444444444 100644
 --- a/src/widgets/ViewContainer.cpp
 +++ b/src/widgets/ViewContainer.cpp
-@@ -109,6 +109,9 @@ TabbedViewContainer::TabbedViewContainer(ViewManager *connectedViewManager, QWid
+@@ -15,6 +15,7 @@
+ #include <QKeyEvent>
+ #include <QLabel>
+ #include <QMenu>
++#include <QPointer>
+ #include <QTabBar>
+
+ // KF
+@@ -80,7 +81,9 @@
+     setDocumentMode(true);
+     setMovable(true);
+     tabBar()->setChangeCurrentOnDrag(true);
+-    connect(tabBarWidget, &DetachableTabBar::moveTabToWindow, this, &TabbedViewContainer::moveTabToWindow);
++    connect(tabBarWidget, &DetachableTabBar::moveTabToWindow, this, [this](int index, QWidget *window) {
++        moveTabToWindow(index, window);
++    });
+     tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+     _newTabButton->setIcon(QIcon::fromTheme(QStringLiteral("tab-new")));
+     _newTabButton->setAutoRaise(true);
+@@ -109,6 +112,9 @@
          Q_EMIT newViewRequest();
      });
      connect(this, &TabbedViewContainer::currentChanged, this, &TabbedViewContainer::currentTabChanged);
 +    connect(tabBar(), &QTabBar::tabMoved, this, [this](int, int) {
 +        Q_EMIT tabsChanged();
 +    });
- 
+
      connect(this, &TabbedViewContainer::setColor, tabBarWidget, &DetachableTabBar::setColor);
      connect(this, &TabbedViewContainer::setActivityColor, tabBarWidget, &DetachableTabBar::setActivityColor);
-@@ -257,17 +260,7 @@ void TabbedViewContainer::konsoleConfigChanged()
- 
+@@ -146,6 +152,48 @@
+     });
+     closeAction->setObjectName(QStringLiteral("tab-close"));
+
++    _contextPopupMenu->addSeparator();
++    auto newTabAction = _contextPopupMenu->addAction(QIcon::fromTheme(QStringLiteral("tab-new")), i18nc("@action:inmenu", "New Tab"), this, [this] {
++        Q_EMIT newViewRequest();
++    });
++    newTabAction->setObjectName(QStringLiteral("new-tab"));
++
++    auto duplicateAction = _contextPopupMenu->addAction(QIcon::fromTheme(QStringLiteral("tab-duplicate")), i18nc("@action:inmenu", "Duplicate Tab"), this, [this] {
++        Q_EMIT cloneTabRequest(_contextMenuTabIndex);
++    });
++    duplicateAction->setObjectName(QStringLiteral("clone-tab"));
++
++    _contextPopupMenu->addSeparator();
++    auto closeOtherTabsAction = _contextPopupMenu->addAction(i18nc("@action:inmenu", "Close Other Tabs"), this, [this] {
++        QList<QPointer<ViewSplitter>> targets;
++        for (int i = 0; i < count(); ++i) {
++            if (i != _contextMenuTabIndex) {
++                targets.append(viewSplitterAt(i));
++            }
++        }
++        for (const auto &target : targets) {
++            const int index = target ? indexOf(target) : -1;
++            if (index >= 0) {
++                closeTerminalTab(index);
++            }
++        }
++    });
++    closeOtherTabsAction->setObjectName(QStringLiteral("close-other-tabs"));
++
++    auto closeRightTabsAction = _contextPopupMenu->addAction(i18nc("@action:inmenu", "Close Tabs to the Right"), this, [this] {
++        QList<QPointer<ViewSplitter>> targets;
++        for (int i = _contextMenuTabIndex + 1; i < count(); ++i) {
++            targets.append(viewSplitterAt(i));
++        }
++        for (const auto &target : targets) {
++            const int index = target ? indexOf(target) : -1;
++            if (index >= 0) {
++                closeTerminalTab(index);
++            }
++        }
++    });
++    closeRightTabsAction->setObjectName(QStringLiteral("close-tabs-to-right"));
++
+     auto profileMenu = new QMenu(this);
+     auto profileList = new ProfileList(false, profileMenu);
+     connect(profileList, &Konsole::ProfileList::profileSelected, this, &TabbedViewContainer::newViewWithProfileRequest);
+@@ -230,8 +278,19 @@
+
+ void TabbedViewContainer::moveTabToWindow(int index, QWidget *window)
+ {
+-    auto splitter = viewSplitterAt(index);
+-    auto manager = window->findChild<ViewManager *>();
++    moveTabToWindow(index, window, -1);
++}
++
++bool TabbedViewContainer::moveTabToWindow(int index, QWidget *window, int targetIndex)
++{
++    if (index < 0 || index >= count() || !window || window == this->window()) {
++        return false;
++    }
++    auto *splitter = viewSplitterAt(index);
++    auto *manager = window->findChild<ViewManager *>();
++    if (!splitter || !manager || manager == _connectedViewManager || !manager->activeContainer()) {
++        return false;
++    }
+
+     QHash<TerminalDisplay *, Session *> sessionsMap = _connectedViewManager->forgetAll(splitter);
+
+@@ -239,13 +298,15 @@
+     for (TerminalDisplay *terminal : displays) {
+         manager->attachView(terminal, sessionsMap[terminal]);
+     }
+-    auto container = manager->activeContainer();
+-    container->addSplitter(splitter);
++    auto *container = manager->activeContainer();
++    const int insertionIndex = targetIndex < 0 ? -1 : qBound(0, targetIndex, container->count());
++    container->addSplitter(splitter, insertionIndex);
+
+     auto controller = splitter->activeTerminalDisplay()->sessionController();
+     container->currentSessionControllerChanged(controller);
+
+     forgetView();
++    return true;
+ }
+
+ void TabbedViewContainer::konsoleConfigChanged()
+@@ -257,17 +318,7 @@
+
      // ASAN issue if using sessionController->isKonsolePart(), just
      // duplicate code for now
 -    if (qApp->applicationName() != QLatin1String("konsole")) {
@@ -1973,10 +2994,10 @@ index d9884ccba..dd726a356 100644
 -        }
 -    }
 +    updateTabBarVisibility();
- 
+
      setTabPosition((QTabWidget::TabPosition)KonsoleSettings::tabBarPosition());
- 
-@@ -316,6 +309,31 @@ void TabbedViewContainer::konsoleConfigChanged()
+
+@@ -316,6 +367,31 @@
              _stylesheetSet = false;
          }
      }
@@ -2006,12 +3027,12 @@ index d9884ccba..dd726a356 100644
 +        rightCorner->setVisible(!_titleBarTabsEnabled);
 +    }
  }
- 
+
  void TabbedViewContainer::setCssFromFile(const QUrl &url)
-@@ -408,6 +426,12 @@ QSize TabbedViewContainer::sizeHint() const
+@@ -408,6 +484,12 @@
      return {qMax(terminalSize.width(), tabBarSize.width()), tabBarSize.height() + terminalSize.height()};
  }
- 
+
 +void TabbedViewContainer::setTitleBarTabsEnabled(bool enabled)
 +{
 +    _titleBarTabsEnabled = enabled;
@@ -2021,58 +3042,95 @@ index d9884ccba..dd726a356 100644
  void TabbedViewContainer::addSplitter(ViewSplitter *viewSplitter, int index)
  {
      index = insertTab(index, viewSplitter, QString());
-@@ -425,6 +449,8 @@ void TabbedViewContainer::addSplitter(ViewSplitter *viewSplitter, int index)
+@@ -425,6 +507,8 @@
          updateColors(qobject_cast<ViewProperties *>(terminalDisplays.at(0)->sessionController()));
      }
      setCurrentIndex(index);
 +    updateTabBarVisibility();
 +    Q_EMIT tabsChanged();
  }
- 
+
  void TabbedViewContainer::addView(TerminalDisplay *view)
-@@ -443,7 +469,9 @@ void TabbedViewContainer::addView(TerminalDisplay *view)
+@@ -443,7 +527,9 @@
      connect(view, &TerminalDisplay::activationRequest, this, &Konsole::TabbedViewContainer::activateView);
- 
+
      setCurrentIndex(index);
 +    updateTabBarVisibility();
      Q_EMIT viewAdded(view);
 +    Q_EMIT tabsChanged();
  }
- 
+
  void TabbedViewContainer::splitView(TerminalDisplay *view, Qt::Orientation orientation)
-@@ -500,10 +528,12 @@ void TabbedViewContainer::viewDestroyed(QObject *view)
+@@ -500,10 +586,12 @@
      const int idx = indexOf(widget);
- 
+
      removeTab(idx);
 +    updateTabBarVisibility();
      forgetView();
      _tabIconState.remove(widget);
- 
+
      Q_EMIT viewRemoved();
 +    Q_EMIT tabsChanged();
  }
- 
+
  void TabbedViewContainer::forgetView()
-@@ -672,6 +702,7 @@ void TabbedViewContainer::updateTitle(ViewProperties *item)
+@@ -593,22 +681,28 @@
+     if (point.isNull()) {
+         return;
+     }
++    openTabContextMenuForIndex(tabBar()->tabAt(point), tabBar()->mapToGlobal(point));
++}
+
+-    _contextMenuTabIndex = tabBar()->tabAt(point);
+-    if (_contextMenuTabIndex < 0) {
++void TabbedViewContainer::openTabContextMenuForIndex(int index, const QPoint &globalPosition)
++{
++    if (index < 0 || index >= count()) {
+         return;
+     }
++    _contextMenuTabIndex = index;
+
+-    // TODO: add a countChanged signal so we can remove this for.
+-    // Detaching in mac causes crashes.
+-    const auto actions = _contextPopupMenu->actions();
+-    for (auto action : actions) {
+-        if (action->objectName() == QStringLiteral("tab-detach")) {
++    for (QAction *action : _contextPopupMenu->actions()) {
++        const QString name = action->objectName();
++        if (name == QLatin1String("tab-detach")) {
+             action->setEnabled(count() > 1);
++        } else if (name == QLatin1String("close-other-tabs")) {
++            action->setEnabled(count() > 1);
++        } else if (name == QLatin1String("close-tabs-to-right")) {
++            action->setEnabled(index + 1 < count());
+         }
+     }
+
+-    _contextPopupMenu->exec(tabBar()->mapToGlobal(point));
++    _contextPopupMenu->exec(globalPosition);
+ }
+
+ void TabbedViewContainer::currentTabChanged(int index)
+@@ -672,6 +766,7 @@
      // To avoid having & replaced with _ (shortcut indicator)
      tabText.replace(QLatin1Char('&'), QLatin1String("&&"));
      setTabText(index, tabText);
 +    Q_EMIT tabsChanged();
  }
- 
+
  void TabbedViewContainer::updateColors(ViewProperties *item)
-@@ -798,6 +829,7 @@ void TabbedViewContainer::updateIcon(ViewProperties *item)
- 
+@@ -798,6 +893,7 @@
+
      if (tabIcon(index).name() != icon.name()) {
          setTabIcon(index, icon);
 +        Q_EMIT tabsChanged();
      }
  }
- 
-@@ -1031,18 +1063,9 @@ ViewManager *TabbedViewContainer::connectedViewManager()
+
+@@ -1031,18 +1127,9 @@
      return _connectedViewManager;
  }
- 
+
 -void TabbedViewContainer::setNavigationVisibility(ViewManager::NavigationVisibility navigationVisibility)
 +void TabbedViewContainer::setNavigationVisibility(ViewManager::NavigationVisibility)
  {
@@ -2088,40 +3146,54 @@ index d9884ccba..dd726a356 100644
 -    }
 +    updateTabBarVisibility();
  }
- 
+
  void TabbedViewContainer::toggleMaximizeCurrentTerminal()
 diff --git a/src/widgets/ViewContainer.h b/src/widgets/ViewContainer.h
-index db3c1ed43..83ab1a3fc 100644
+index 333333333..444444444 100644
 --- a/src/widgets/ViewContainer.h
 +++ b/src/widgets/ViewContainer.h
-@@ -170,6 +170,7 @@ public:
+@@ -129,8 +129,10 @@
+     void currentSessionControllerChanged(SessionController *controller);
+     void tabDoubleClicked(int index);
+     void openTabContextMenu(const QPoint &point);
++    void openTabContextMenuForIndex(int index, const QPoint &globalPosition);
+     void setNavigationVisibility(ViewManager::NavigationVisibility navigationVisibility);
+     void moveTabToWindow(int index, QWidget *window);
++    bool moveTabToWindow(int index, QWidget *window, int targetIndex);
+
+     void toggleMaximizeCurrentTerminal();
+     void toggleZoomMaximizeCurrentTerminal();
+@@ -170,6 +172,7 @@
      void moveToNewTab(TerminalDisplay *display);
- 
+
      QSize sizeHint() const override;
 +    void setTitleBarTabsEnabled(bool enabled);
- 
+
  Q_SIGNALS:
      /** Emitted when the container has no more children */
-@@ -207,6 +208,9 @@ Q_SIGNALS:
+@@ -207,6 +210,12 @@
      /** Emitted when a view is removed from container. */
      void viewRemoved();
- 
+
 +    /** Emitted when the tab presentation should be refreshed. */
 +    void tabsChanged();
 +
++    /** Clone the requested tab. */
++    void cloneTabRequest(int index);
++
      /** detach the specific tab */
      void detachTab(int tabIdx);
- 
-@@ -238,6 +242,7 @@ private:
+
+@@ -238,6 +247,7 @@
      void ensureContainerBadge(TerminalDisplay *display);
      void removeContainerBadge(TerminalDisplay *display);
      void updateContainerBadgeForDisplay(TerminalDisplay *display);
 +    void updateTabBarVisibility();
      QColor effectiveTabColor(ViewSplitter *splitter) const;
      QColor effectiveTabActivityColor(ViewSplitter *splitter) const;
- 
-@@ -263,6 +268,7 @@ private:
- 
+
+@@ -263,6 +273,7 @@
+
      QHash<const QWidget *, TabIconState> _tabIconState;
      ViewManager *_connectedViewManager;
 +    bool _titleBarTabsEnabled = false;
