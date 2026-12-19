@@ -1,8 +1,8 @@
 # gentoo-custom
 
-An independent Gentoo Linux overlay featuring original desktop applications and customised KDE packages.
+An independent Gentoo Linux overlay featuring original desktop applications, customised KDE packages and desktop theming.
 
-The overlay includes **Batchlark** and **Flashlark**, two applications developed in-house, alongside enhanced versions of KDE Dolphin and Konsole.
+The overlay includes **Batchlark** and **Flashlark**, two applications developed in-house, alongside enhanced versions of KDE Dolphin and Konsole and the optional Frost theme collection.
 
 ## Original applications
 
@@ -70,6 +70,20 @@ The feature can be enabled under **Configure Konsole → General → Window** us
 **Compatibility:** The experimental feature is disabled by default. Standard Konsole behaviour is retained unless the option is enabled. The implementation was developed for Konsole 26.12.0 and KDE Plasma 6.
 
 Native tab dragging and dropping, including transfers into empty titlebar space, have been tested under KDE Plasma Wayland. The interface remains experimental and may require further testing with different themes, terminal profiles and window-management configurations.
+
+## KDE theming
+
+### `x11-themes/frost-theme`
+
+Frost is an optional theme collection for KDE Plasma, available in coordinated dark and light variants.
+
+The package includes:
+
+- Aurorae window decorations: `FrostDark`, `FrostDarkLeft`, `FrostLight` and `FrostLightLeft`, including left-hand window-control variants.
+- Kvantum styles: `FrostDark` and `FrostLight`.
+- KDE colour schemes: `FrostDark.colors` and `FrostLight.colors`.
+
+The themes are installed system-wide. Installation does not activate the themes or change existing KDE settings.
 
 ## Add the overlay
 
@@ -197,6 +211,24 @@ Enable **Use experimental tabs in titlebar**.
 
 The experimental interface is disabled by default. Disabling it restores Konsole's traditional window layout.
 
+## Install the Frost theme
+
+Check the available version:
+
+```bash
+emerge -pv x11-themes/frost-theme::gentoo-custom
+```
+
+Install the theme collection:
+
+```bash
+sudo emerge -av x11-themes/frost-theme::gentoo-custom
+```
+
+Select the preferred Frost window decoration and colour scheme in KDE System Settings. If using Kvantum, select the corresponding Frost style in Kvantum Manager.
+
+The components can be selected independently; installing Frost does not replace or automatically activate your current theme.
+
 ## Update the overlay
 
 Synchronise the repository and update the system:
@@ -235,6 +267,12 @@ Verify the installed original applications:
 ```bash
 equery list -i -F '$category/$name-$version::$repo' app-misc/batchlark
 equery list -i -F '$category/$name-$version::$repo' app-misc/flashlark
+```
+
+Verify the installed Frost theme:
+
+```bash
+equery list -i -F '$category/$name-$version::$repo' x11-themes/frost-theme
 ```
 
 The repository shown for each installed overlay package should be `gentoo-custom`.
