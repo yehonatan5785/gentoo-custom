@@ -1,8 +1,35 @@
 # gentoo-custom
 
-A personal Gentoo Linux overlay for customised packages and KDE enhancements.
+An independent Gentoo Linux overlay featuring original desktop applications and customised KDE packages.
 
-## Packages
+The overlay includes **Batchlark** and **Flashlark**, two applications developed in-house, alongside enhanced versions of KDE Dolphin and Konsole.
+
+## Original applications
+
+### `app-misc/batchlark`
+
+Batchlark is a graphical batch converter for documents, media and images, written in Python using PyQt6.
+
+Features include:
+
+- Batch conversion of multiple files through a single desktop interface.
+- A custom frameless window with integrated window controls.
+- Native KWin background blur integration on supported KDE Plasma configurations.
+
+### `app-misc/flashlark`
+
+Flashlark is a graphical USB image writer, written in Python using PySide6.
+
+Features include:
+
+- Writing disk images directly to USB storage devices.
+- Byte-for-byte verification of the written image.
+- Progress and status feedback during writing, flushing and verification.
+- A custom frameless window with integrated window controls.
+
+**Important:** Writing an image to a USB device overwrites its existing contents. Always verify the selected target device and back up any files you need before writing.
+
+## Customised KDE applications
 
 ### `kde-apps/dolphin`
 
@@ -29,7 +56,9 @@ Features include:
 - A compact 32 px frameless titlebar integrating terminal tabs and window controls.
 - Native Qt/Kvantum tab styling, including active-tab outlines and theme-aware hover effects.
 - Compact tab widths with a dropdown for navigating large numbers of terminal tabs.
-- Tab dragging, reordering and integration with Konsole's existing tab-management mechanisms.
+- Native tab dragging and reordering integrated with Konsole's existing tab-management mechanisms.
+- Detachment of tabs into independent windows and transfer between windows within the same Konsole process, including drops into empty titlebar space.
+- Preservation of existing terminal sessions during supported tab transfers.
 - Support for Konsole's existing menu actions and keyboard shortcuts.
 - A menu bar that appears below the custom titlebar when enabled.
 - Integration with the active terminal's background rendering.
@@ -40,7 +69,7 @@ The feature can be enabled under **Configure Konsole → General → Window** us
 
 **Compatibility:** The experimental feature is disabled by default. Standard Konsole behaviour is retained unless the option is enabled. The implementation was developed for Konsole 26.12.0 and KDE Plasma 6.
 
-The feature is experimental and may require further testing with different themes, terminal profiles and window-management configurations.
+Native tab dragging and dropping, including transfers into empty titlebar space, have been tested under KDE Plasma Wayland. The interface remains experimental and may require further testing with different themes, terminal profiles and window-management configurations.
 
 ## Add the overlay
 
@@ -82,6 +111,29 @@ sudo emaint sync -r gentoo-custom
 ```
 
 **Use either Option A or Option B, not both.**
+
+## Install the original applications
+
+Check the available package versions:
+
+```bash
+emerge -pv app-misc/batchlark::gentoo-custom
+emerge -pv app-misc/flashlark::gentoo-custom
+```
+
+If Portage requests acceptance of an unstable keyword, review the proposed package-specific keyword changes before proceeding. Batchlark and Flashlark can be installed individually or together.
+
+Install Batchlark:
+
+```bash
+sudo emerge -av app-misc/batchlark::gentoo-custom
+```
+
+Install Flashlark:
+
+```bash
+sudo emerge -av app-misc/flashlark::gentoo-custom
+```
 
 ## Install customised Dolphin
 
@@ -178,7 +230,14 @@ Verify the installed Konsole package:
 equery list -i -F '$category/$name-$version::$repo' kde-apps/konsole
 ```
 
-The repository shown for each customised package should be `gentoo-custom`.
+Verify the installed original applications:
+
+```bash
+equery list -i -F '$category/$name-$version::$repo' app-misc/batchlark
+equery list -i -F '$category/$name-$version::$repo' app-misc/flashlark
+```
+
+The repository shown for each installed overlay package should be `gentoo-custom`.
 
 ## Source and issues
 
@@ -186,4 +245,4 @@ Repository: https://github.com/yehonatan5785/gentoo-custom
 
 Please use GitHub Issues for bug reports and compatibility feedback.
 
-This is an independent community overlay, not an official Gentoo or KDE repository.
+This is an independent community overlay, not an official Gentoo or KDE repository. Batchlark and Flashlark are original applications developed as part of this project.
