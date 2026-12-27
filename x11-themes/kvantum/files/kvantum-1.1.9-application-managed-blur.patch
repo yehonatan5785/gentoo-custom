@@ -1,0 +1,271 @@
+--- a/README.md
++++ b/README.md
+@@ -19,6 +19,20 @@
+ ### Theme making
+ 
+ See [Theme-Making](doc/Theme-Making.pdf) for instructions on how to create themes.
++
++### Application-managed blur regions
++
++Applications that register a custom compositor blur region can set the dynamic
++property `Kvantum.ManageBlurRegion` to `true` on a top-level widget before it is
++polished. Kvantum then leaves blur-region registration and cleanup to the
++application while retaining its normal palette, translucency, and widget
++painting. Keep the property set across style changes. Widgets without this
++property retain the default Kvantum blur behavior.
++
++The style object advertises support through `Kvantum.ManageBlurRegionSupported`.
++`Kvantum.TranslucentWindowEnabled` and `Kvantum.BlurBehindEnabled` report the
++active application/theme policy after application polish; they are false for
++opaque applications or themes that disable the corresponding feature.
+ 
+ ## Contact
+ 
+--- a/style/Kvantum.cpp
++++ b/style/Kvantum.cpp
+@@ -149,6 +149,12 @@
+ 
+ Style::Style(bool useDark) : QCommonStyle()
+ {
++  // Optional runtime contract for applications that own a per-window blur
++  // region. Dynamic properties avoid a Qt/Kvantum link dependency.
++  setProperty("Kvantum.ManageBlurRegionSupported", true);
++  setProperty("Kvantum.TranslucentWindowEnabled", false);
++  setProperty("Kvantum.BlurBehindEnabled", false);
++
+   opacityTimer_ = opacityTimerOut_ = nullptr;
+   animationOpacity_ = animationOpacityOut_ = 100;
+   animationStartState_ = animationStartStateOut_ = "normal";
+--- a/style/blur/blurhelper.h
++++ b/style/blur/blurhelper.h
+@@ -26,6 +26,7 @@
+ #include <QBasicTimer>
+ #include <QTimerEvent>
+ #include <QRegion>
++#include "blurproperty.h"
+ 
+ #ifdef NO_KF
+ #ifndef NO_X11
+--- /dev/null
++++ b/style/blur/blurproperty.h
+@@ -0,0 +1,27 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#ifndef KVANTUM_BLURPROPERTY_H
++#define KVANTUM_BLURPROPERTY_H
++
++#include <QWidget>
++
++namespace Kvantum
++{
++
++/*
++ * Applications that own their compositor blur region may set this dynamic
++ * property on a top-level widget before Kvantum polishes it. Kvantum then
++ * keeps its normal palette, translucency and painting setup, while leaving
++ * blur registration and cleanup to the application. Keep the property set
++ * across style changes.
++ */
++inline bool applicationManagesBlurRegion(const QWidget *widget)
++{
++    return widget && widget->property("Kvantum.ManageBlurRegion").toBool();
++}
++
++}
++
++#endif
+--- a/style/polishing.cpp
++++ b/style/polishing.cpp
+@@ -430,7 +430,7 @@
+                                              tspec_.contrast, tspec_.intensity, tspec_.saturation,
+                                              hspec_.blur_only_active_window);
+               }
+-              if (blurHelper_)
++              if (blurHelper_ && !applicationManagesBlurRegion(widget))
+                 blurHelper_->registerWidget(widget);
+             }
+ 
+@@ -1010,7 +1010,7 @@
+                                        hspec_.blur_only_active_window);
+         }
+         /* blurHelper_ may exist because of blurring hard-coded translucency */
+-        if (blurHelper_ && tspec_now.popup_blurring)
++        if (blurHelper_ && tspec_now.popup_blurring && !applicationManagesBlurRegion(widget))
+           blurHelper_->registerWidget(widget);
+       }
+     }
+@@ -1042,6 +1042,15 @@
+   if (tspec_.opaque.contains(appName, Qt::CaseInsensitive))
+     isOpaque_ = true;
+ 
++  // Advertise active theme policy separately from API support. Applications
++  // must not add blur or translucency for opaque themes or disabled effects.
++  const bool translucentWindowEnabled = !noComposite_ && !isOpaque_
++      && tspec_.composite && tspec_.translucent_windows;
++  const bool blurBehindEnabled = !noComposite_ && !isOpaque_ && tspec_.composite
++      && ((tspec_.translucent_windows && tspec_.blurring) || hspec_.blur_translucent);
++  setProperty("Kvantum.TranslucentWindowEnabled", translucentWindowEnabled);
++  setProperty("Kvantum.BlurBehindEnabled", blurBehindEnabled);
++
+   /* force our palette */
+   QPalette palette = app->palette();
+   polish(palette);
+@@ -1078,7 +1087,7 @@
+         {
+           break;
+         }
+-        if (blurHelper_)
++        if (blurHelper_ && !applicationManagesBlurRegion(widget))
+           blurHelper_->unregisterWidget(widget);
+         if ((forcedTranslucency_.contains(widget)
+              && !widget->windowFlags().testFlag(Qt::FramelessWindowHint)
+@@ -1145,7 +1154,7 @@
+ 
+     if (qobject_cast<QMenu*>(widget) || widget->inherits("QTipLabel"))
+     {
+-      if (blurHelper_)
++      if (blurHelper_ && !applicationManagesBlurRegion(widget))
+         blurHelper_->unregisterWidget(widget);
+       if (qobject_cast<QMenu*>(widget))
+         widget->removeEventFilter(this);
+--- a/style/qt4/Kvantum4.cpp
++++ b/style/qt4/Kvantum4.cpp
+@@ -124,6 +124,10 @@
+ 
+ Style::Style() : QCommonStyle()
+ {
++  setProperty("Kvantum.ManageBlurRegionSupported", true);
++  setProperty("Kvantum.TranslucentWindowEnabled", false);
++  setProperty("Kvantum.BlurBehindEnabled", false);
++
+   progressTimer_ = new QTimer(this);
+ 
+   settings_ = defaultSettings_ = themeSettings_ = NULL;
+@@ -1086,7 +1090,7 @@
+                 QList<int> tooltipS = getShadow("ToolTip", thickness);
+                 blurHelper_ = new BlurHelper(this,menuShadow_,tooltipS);
+               }
+-              if (blurHelper_)
++              if (blurHelper_ && !applicationManagesBlurRegion(widget))
+                 blurHelper_->registerWidget(widget);
+             }
+ 
+@@ -1528,6 +1532,13 @@
+   if (tspec_.opaque.contains(appName, Qt::CaseInsensitive))
+     isOpaque_ = true;
+ 
++  const bool translucentWindowEnabled = !noComposite_ && !isOpaque_
++      && tspec_.composite && tspec_.translucent_windows;
++  const bool blurBehindEnabled = !noComposite_ && !isOpaque_ && tspec_.composite
++      && ((tspec_.translucent_windows && tspec_.blurring) || hspec_.blur_translucent);
++  setProperty("Kvantum.TranslucentWindowEnabled", translucentWindowEnabled);
++  setProperty("Kvantum.BlurBehindEnabled", blurBehindEnabled);
++
+   /* general colors
+      FIXME Is this needed? Can't polish(QPalette&) alone do the job?
+      The documentation for QApplication::setPalette() is ambiguous
+@@ -1711,7 +1722,7 @@
+         {
+           break;
+         }
+-        if (blurHelper_)
++        if (blurHelper_ && !applicationManagesBlurRegion(widget))
+           blurHelper_->unregisterWidget(widget);
+         if ((forcedTranslucency_.contains(widget)
+              && !widget->windowFlags().testFlag(Qt::FramelessWindowHint)
+@@ -1750,7 +1761,7 @@
+ 
+     if (qobject_cast<QMenu*>(widget) || widget->inherits("QTipLabel"))
+     {
+-      if (blurHelper_)
++      if (blurHelper_ && !applicationManagesBlurRegion(widget))
+         blurHelper_->unregisterWidget(widget);
+       if (translucentWidgets_.contains(widget))
+       {
+--- a/style/qt4/blurhelper4.h
++++ b/style/qt4/blurhelper4.h
+@@ -26,6 +26,7 @@
+ #include <QBasicTimer>
+ #include <QTimerEvent>
+ #include <QRegion>
++#include "../blur/blurproperty.h"
+ 
+ #if defined Q_WS_X11 || defined Q_OS_LINUX
+ #include <X11/Xdefs.h>
+--- a/style/qt5/Kvantum5.cpp
++++ b/style/qt5/Kvantum5.cpp
+@@ -149,6 +149,10 @@
+ 
+ Style::Style(bool useDark) : QCommonStyle()
+ {
++  setProperty("Kvantum.ManageBlurRegionSupported", true);
++  setProperty("Kvantum.TranslucentWindowEnabled", false);
++  setProperty("Kvantum.BlurBehindEnabled", false);
++
+   opacityTimer_ = opacityTimerOut_ = nullptr;
+   animationOpacity_ = animationOpacityOut_ = 100;
+   animationStartState_ = animationStartStateOut_ = "normal";
+--- a/style/qt5/blurhelper5.h
++++ b/style/qt5/blurhelper5.h
+@@ -26,6 +26,7 @@
+ #include <QBasicTimer>
+ #include <QTimerEvent>
+ #include <QRegion>
++#include "../blur/blurproperty.h"
+ 
+ #ifdef NO_KF
+ #include <X11/Xdefs.h>
+--- a/style/qt5/polishing5.cpp
++++ b/style/qt5/polishing5.cpp
+@@ -424,7 +424,7 @@
+                                              tspec_.contrast, tspec_.intensity, tspec_.saturation,
+                                              hspec_.blur_only_active_window);
+               }
+-              if (blurHelper_)
++              if (blurHelper_ && !applicationManagesBlurRegion(widget))
+                 blurHelper_->registerWidget(widget);
+             }
+ 
+@@ -956,7 +956,7 @@
+                                        hspec_.blur_only_active_window);
+         }
+         /* blurHelper_ may exist because of blurring hard-coded translucency */
+-        if (blurHelper_ && tspec_now.popup_blurring)
++        if (blurHelper_ && tspec_now.popup_blurring && !applicationManagesBlurRegion(widget))
+           blurHelper_->registerWidget(widget);
+       }
+     }
+@@ -986,6 +986,13 @@
+   if (tspec_.opaque.contains(appName, Qt::CaseInsensitive))
+     isOpaque_ = true;
+ 
++  const bool translucentWindowEnabled = !noComposite_ && !isOpaque_
++      && tspec_.composite && tspec_.translucent_windows;
++  const bool blurBehindEnabled = !noComposite_ && !isOpaque_ && tspec_.composite
++      && ((tspec_.translucent_windows && tspec_.blurring) || hspec_.blur_translucent);
++  setProperty("Kvantum.TranslucentWindowEnabled", translucentWindowEnabled);
++  setProperty("Kvantum.BlurBehindEnabled", blurBehindEnabled);
++
+   /* force our palette */
+   QPalette palette = app->palette();
+   polish(palette);
+@@ -1022,7 +1029,7 @@
+         {
+           break;
+         }
+-        if (blurHelper_)
++        if (blurHelper_ && !applicationManagesBlurRegion(widget))
+           blurHelper_->unregisterWidget(widget);
+         if ((forcedTranslucency_.contains(widget)
+              && !widget->windowFlags().testFlag(Qt::FramelessWindowHint)
+@@ -1089,7 +1096,7 @@
+ 
+     if (qobject_cast<QMenu*>(widget) || widget->inherits("QTipLabel"))
+     {
+-      if (blurHelper_)
++      if (blurHelper_ && !applicationManagesBlurRegion(widget))
+         blurHelper_->unregisterWidget(widget);
+       if (qobject_cast<QMenu*>(widget))
+         widget->removeEventFilter(this);

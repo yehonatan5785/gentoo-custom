@@ -1,0 +1,114 @@
+diff --git a/src/dolphinmainwindow.cpp b/src/dolphinmainwindow.cpp
+index 3afac5b..c76c887 100644
+--- a/src/dolphinmainwindow.cpp
++++ b/src/dolphinmainwindow.cpp
+@@ -2388,13 +2388,21 @@ void DolphinMainWindow::setupDockWidgets()
+     lockLayoutAction->setActive(lock);
+     connect(lockLayoutAction, &KDualAction::triggered, this, &DolphinMainWindow::togglePanelLockState);
+ 
+-    // Setup "Information"
++    // i18n: This is the last paragraph for the "What's This?"-texts of all four panels.
++    const QString panelWhatsThis = xi18nc("@info:whatsthis",
++                                          "<para>To show or "
++                                          "hide panels like this go to <interface>Menu|Panels</interface> "
++                                          "or <interface>View|Panels</interface>.</para>");
++
++#if HAVE_BALOO
++    // Setup "Information" only when its panel implementation is available.
++    // Without Baloo, an unregistered QDockWidget remains a visible child with
++    // QWidget's default 100x30 geometry and can overlap the titlebar.
+     DolphinDockWidget *infoDock = new DolphinDockWidget(i18nc("@title:window", "Information"), this);
+     infoDock->setLocked(lock);
+     infoDock->setObjectName(QStringLiteral("infoDock"));
+     infoDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+ 
+-#if HAVE_BALOO
+     InformationPanel *infoPanel = new InformationPanel(infoDock);
+     infoPanel->setCustomContextMenuActions({lockLayoutAction});
+     connect(infoPanel, &InformationPanel::urlActivated, this, &DolphinMainWindow::handleUrl);
+@@ -2408,14 +2416,7 @@ void DolphinMainWindow::setupDockWidgets()
+     connect(this, &DolphinMainWindow::requestItemInfo, infoPanel, &InformationPanel::requestDelayedItemInfo);
+     connect(this, &DolphinMainWindow::fileItemsChanged, infoPanel, &InformationPanel::slotFilesItemChanged);
+     connect(this, &DolphinMainWindow::settingsChanged, infoPanel, &InformationPanel::readSettings);
+-#endif
+ 
+-    // i18n: This is the last paragraph for the "What's This"-texts of all four panels.
+-    const QString panelWhatsThis = xi18nc("@info:whatsthis",
+-                                          "<para>To show or "
+-                                          "hide panels like this go to <interface>Menu|Panels</interface> "
+-                                          "or <interface>View|Panels</interface>.</para>");
+-#if HAVE_BALOO
+     actionCollection()
+         ->action(QStringLiteral("show_information_panel"))
+         ->setWhatsThis(xi18nc("@info:whatsthis",
+@@ -2425,7 +2426,6 @@ void DolphinMainWindow::setupDockWidgets()
+                               "about the items your mouse is hovering over or about the selected "
+                               "items. Otherwise it informs you about the currently viewed folder.<nl/>"
+                               "For single items a preview of their contents is provided.</para>"));
+-#endif
+     infoDock->setWhatsThis(xi18nc("@info:whatsthis",
+                                   "<para>This panel "
+                                   "provides in-depth information about the items your mouse is "
+@@ -2434,6 +2434,7 @@ void DolphinMainWindow::setupDockWidgets()
+                                   "preview of their contents is provided.</para><para>You can configure "
+                                   "which and how details are given here by right-clicking.</para>")
+                            + panelWhatsThis);
++#endif
+ 
+     // Setup "Folders"
+     DolphinDockWidget *foldersDock = new DolphinDockWidget(i18nc("@title:window", "Folders"));
+@@ -2536,7 +2537,9 @@ void DolphinMainWindow::setupDockWidgets()
+ #endif // HAVE_TERMINAL
+ 
+     if (GeneralSettings::version() < 200) {
++#if HAVE_BALOO
+         infoDock->hide();
++#endif
+         foldersDock->hide();
+     }
+ 
+diff --git a/src/tests/dolphinmainwindowtest.cpp b/src/tests/dolphinmainwindowtest.cpp
+index 78b26eb..2a428ca 100644
+--- a/src/tests/dolphinmainwindowtest.cpp
++++ b/src/tests/dolphinmainwindowtest.cpp
+@@ -118,6 +118,7 @@ private Q_SLOTS:
+     void testARestoredTabReopensItsColumnsWithAModePerFolder();
+     void testTheSelectionModeBarFollowsAViewOfAnotherMode();
+     void testTheSecondViewOfASplitReportsARedirectionAsTheFirst();
++    void testInformationDockIsOnlyCreatedWhenBalooIsAvailable();
+     void cleanupTestCase();
+ 
+ private:
+@@ -2778,6 +2779,32 @@ void DolphinMainWindowTest::testTheSecondViewOfASplitReportsARedirectionAsTheFir
+     QCOMPARE(reportsOfARedirection(page->secondaryViewContainer(), QStringLiteral("second")), reportsInTheFirstView);
+ }
+ 
++void DolphinMainWindowTest::testInformationDockIsOnlyCreatedWhenBalooIsAvailable()
++{
++    auto *infoDock = m_mainWindow->findChild<QWidget *>(QStringLiteral("infoDock"));
++    QAction *informationAction = m_mainWindow->actionCollection()->action(QStringLiteral("show_information_panel"));
++#if HAVE_BALOO
++    QVERIFY(infoDock);
++    QVERIFY(informationAction);
++    QCOMPARE(informationAction->shortcut(), QKeySequence(Qt::Key_F11));
++
++    const bool initiallyChecked = informationAction->isChecked();
++    informationAction->trigger();
++    QCOMPARE(informationAction->isChecked(), !initiallyChecked);
++    informationAction->trigger();
++    QCOMPARE(informationAction->isChecked(), initiallyChecked);
++
++    const QByteArray dockState = m_mainWindow->saveState();
++    QVERIFY(!dockState.isEmpty());
++    informationAction->setChecked(!initiallyChecked);
++    QVERIFY(m_mainWindow->restoreState(dockState));
++    QCOMPARE(informationAction->isChecked(), initiallyChecked);
++#else
++    QVERIFY(!infoDock);
++    QVERIFY(!informationAction);
++#endif
++}
++
+ void DolphinMainWindowTest::cleanupTestCase()
+ {
+     m_mainWindow->showNormal();

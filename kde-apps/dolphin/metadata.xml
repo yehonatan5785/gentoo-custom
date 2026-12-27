@@ -9,4 +9,7 @@
 		<bugs-to>https://bugs.kde.org/enter_bug.cgi?product=dolphin</bugs-to>
 		<remote-id type="kde-invent">system/dolphin</remote-id>
 	</upstream>
+	<use>
+		<flag name="kvantum">Enable optional enhanced Kvantum blur-region support for custom titlebar tabs</flag>
+	</use>
 </pkgmetadata>

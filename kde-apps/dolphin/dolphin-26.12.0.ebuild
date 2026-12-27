@@ -16,12 +16,13 @@ HOMEPAGE="https://apps.kde.org/dolphin/ https://userbase.kde.org/Dolphin"
 LICENSE="GPL-2" # TODO: CHECK
 SLOT="6"
 KEYWORDS="~amd64 ~arm64 ~loong ~ppc64 ~riscv ~x86"
-IUSE="semantic-desktop telemetry"
+IUSE="kvantum semantic-desktop telemetry"
 
 # slot op: Uses Qt::GuiPrivate for qtx11extras_p.h
 DEPEND="
 	>=dev-qt/qtbase-${QTMIN}:6=[concurrent,dbus,gui,widgets,X,xml]
 	>=dev-qt/qtmultimedia-${QTMIN}:6
+	>=dev-qt/qtsvg-${QTMIN}:6
 	>=kde-frameworks/kbookmarks-${KFMIN}:6
 	>=kde-frameworks/kcmutils-${KFMIN}:6
 	>=kde-frameworks/kcodecs-${KFMIN}:6
@@ -57,10 +58,12 @@ DEPEND="
 RDEPEND="${DEPEND}
 	>=kde-apps/kio-extras-${PVCUT}:6
 	>=kde-apps/thumbnailers-${PVCUT}:6
+	kvantum? ( >=x11-themes/kvantum-1.1.9-r1[blur-owner,kde] )
 "
 
 PATCHES=(
-    "${FILESDIR}/dolphin-tabs-in-titlebar-26.12.patch"
+	"${FILESDIR}/dolphin-tabs-in-titlebar-26.12.patch"
+	"${FILESDIR}/dolphin-info-dock-no-baloo-26.12.patch"
 )
 
 CMAKE_SKIP_TESTS=(
