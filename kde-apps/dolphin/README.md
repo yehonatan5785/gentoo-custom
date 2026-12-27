@@ -66,12 +66,13 @@ The Dolphin main-window test target includes checks for:
 - Conditional Information dock construction, plus the Baloo F11 and saved
   dock-state lifecycle.
 
-The custom interface has also passed live Wayland checks with FrostDark,
-FrostLight, Breeze Light, Breeze Dark, Oxygen, and opaque Kvantum, including
-live style switching. The upstream-Kvantum check was performed with an earlier
-configuration-3 source snapshot; the final capability-aware fallback described
-above still needs a live recheck before deployment. Native-titlebar and
-multi-tab checks are represented in the automated main-window test target.
+The current unified candidate, including decoration-aware caption rendering,
+has passed live Wayland regression checks with FrostDark, FrostLight, Breeze
+Light, Breeze Dark, Oxygen Light, Oxygen Dark, and opaque Kvantum. The
+upstream-Kvantum fallback result was previously verified against configuration
+3; this candidate's capability-aware fallback remains separately documented
+above for live confirmation. Native-titlebar and multi-tab checks are
+represented in the automated main-window test target.
 
 ## Remaining verification
 

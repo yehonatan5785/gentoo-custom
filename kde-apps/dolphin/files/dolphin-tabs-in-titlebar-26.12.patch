@@ -35,10 +35,10 @@ index 916fb41..d94a785 100644
      trash/dolphintrash.cpp
 diff --git a/src/dolphincaptionbutton.cpp b/src/dolphincaptionbutton.cpp
 new file mode 100644
-index 0000000..6b10b28
+index 0000000..b772764
 --- /dev/null
 +++ b/src/dolphincaptionbutton.cpp
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,1113 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -49,6 +49,9 @@ index 0000000..6b10b28
 +#include "dolphinframelessconstants.h"
 +
 +#include <KConfigGroup>
++#include <KColorScheme>
++#include <KColorUtils>
++#include <KIconLoader>
 +#include <KSharedConfig>
 +
 +#include <QApplication>
@@ -57,11 +60,19 @@ index 0000000..6b10b28
 +#include <QDBusReply>
 +#include <QEvent>
 +#include <QFile>
++#include <QFontMetrics>
++#include <QLinearGradient>
++#include <QIcon>
++#include <QImage>
 +#include <QPainter>
 +#include <QPainterPath>
 +#include <QPalette>
 +#include <QPen>
++#include <QPolygonF>
++#include <QPixmap>
++#include <QRadialGradient>
 +#include <QRegularExpression>
++#include <limits>
 +#include <QStandardPaths>
 +#include <QStyle>
 +#include <QSvgRenderer>
@@ -74,6 +85,209 @@ index 0000000..6b10b28
 +    QString theme;
 +    QString auroraeDirectory;
 +};
++
++struct OxygenMetrics
++{
++    int buttonSize = 28;
++    int buttonSpacing = 8;
++    int leadingInset = 16;
++    bool useWindowColors = true;
++};
++
++OxygenMetrics oxygenMetrics()
++{
++    const KSharedConfig::Ptr oxygenConfig = KSharedConfig::openConfig(QStringLiteral("oxygenrc"));
++    const KConfigGroup windeco = oxygenConfig->group(QStringLiteral("Windeco"));
++    const KConfigGroup decorationConfig = KSharedConfig::openConfig(QStringLiteral("kwinrc"))->group(QStringLiteral("org.kde.kdecoration2"));
++
++    QFont titleFont = QApplication::font();
++    const QString configuredFont = decorationConfig.readEntry(QStringLiteral("font"), QString());
++    if (!configuredFont.isEmpty()) {
++        QFont parsedFont;
++        if (parsedFont.fromString(configuredFont)) {
++            titleFont = parsedFont;
++        }
++    }
++
++    int gridUnit = QFontMetrics(titleFont).boundingRect(QLatin1Char('M')).height();
++    if (gridUnit % 2 != 0) {
++        ++gridUnit;
++    }
++    const int baseSize = gridUnit + 2;
++    const int buttonSizeSetting = windeco.readEntry(QStringLiteral("ButtonSize"), 1);
++    qreal buttonScale = 2.0;
++    switch (buttonSizeSetting) {
++    case 0:
++        buttonScale = 1.5;
++        break;
++    case 2:
++        buttonScale = 2.5;
++        break;
++    case 3:
++        buttonScale = 3.5;
++        break;
++    default:
++        buttonScale = 2.0;
++        break;
++    }
++
++    // Oxygen's decoration uses gridUnit + 2 for the icon cell and two small
++    // spacing units both between buttons and at the edge.
++    // These are logical sizes; Qt applies the screen's device-pixel ratio.
++    const int smallSpacing = qMax(2, gridUnit / 4);
++    return {
++        qMax(1, qRound(baseSize * buttonScale)),
++        smallSpacing * 2,
++        smallSpacing * 2,
++        windeco.readEntry(QStringLiteral("UseWindowColors"), true),
++    };
++}
++
++QColor oxygenLightShade(const QColor &base, qreal contrast)
++{
++    const QColor lighter = KColorScheme::shade(base, KColorScheme::LightShade, 0.5);
++    return KColorUtils::luma(lighter) < KColorUtils::luma(base) ? base : KColorScheme::shade(base, KColorScheme::LightShade, contrast);
++}
++
++QColor oxygenDarkShade(const QColor &base, qreal contrast)
++{
++    const QColor darker = KColorScheme::shade(base, KColorScheme::MidShade, 0.5);
++    if (KColorUtils::luma(darker) > KColorUtils::luma(base)) {
++        return KColorUtils::mix(oxygenLightShade(base, contrast), base, 0.3 + 0.7 * contrast);
++    }
++    return KColorScheme::shade(base, KColorScheme::MidShade, contrast);
++}
++
++void paintOxygenCaptionButton(QPainter &painter,
++                              const QRectF &rect,
++                              DolphinCaptionButton::Kind kind,
++                              bool maximized,
++                              bool hovered,
++                              bool pressed,
++                              const QColor &base,
++                              const QColor &foreground,
++                              const QColor &hoverColor,
++                              const QColor &negativeColor,
++                              qreal contrast)
++{
++    const qreal side = qMin(rect.width(), rect.height());
++    if (side <= 0.0) {
++        return;
++    }
++    const QPointF center = rect.center();
++    const qreal scale = side / 21.0;
++    const QColor light = oxygenLightShade(base, contrast);
++    const QColor dark = oxygenDarkShade(base, contrast);
++    const bool stateVisible = hovered || pressed;
++    const QColor glow = kind == DolphinCaptionButton::Kind::Close ? negativeColor : hoverColor;
++
++    painter.save();
++    painter.setRenderHint(QPainter::Antialiasing, true);
++    painter.translate(center.x() - side / 2.0, center.y() - side / 2.0);
++    painter.scale(scale, scale);
++
++    // Native Oxygen paints a soft shadow/glow around a glossy circular slab.
++    const qreal midpoint = (21.0 - 2.0) * 0.5;
++    const qreal shadowOffset = 0.8;
++    const qreal shadowK0 = (midpoint - 4.0) / midpoint;
++    const bool lowThreshold = KColorUtils::luma(KColorScheme::shade(base, KColorScheme::MidShade, 0.5)) > KColorUtils::luma(base);
++    const QColor mixedShadow = KColorUtils::mix(Qt::black, base, base.alphaF());
++    QColor shadowColor = lowThreshold ? mixedShadow : KColorScheme::shade(mixedShadow, KColorScheme::ShadowShade, contrast);
++    shadowColor.setAlpha(base.alpha());
++    QRadialGradient shadow(midpoint + 1.0, midpoint + shadowOffset + 1.0, midpoint);
++    for (int i = 0; i < 8; ++i) {
++        const qreal stop = (shadowK0 * qreal(8 - i) + qreal(i)) * 0.125;
++        const qreal alpha = (qCos(M_PI * i * 0.125) + 1.0) * 0.30 * 1.5;
++        QColor color = shadowColor;
++        color.setAlphaF(color.alphaF() * alpha);
++        shadow.setColorAt(stop, color);
++    }
++    QColor transparentShadow = shadowColor;
++    transparentShadow.setAlpha(0);
++    shadow.setColorAt(1.0, transparentShadow);
++    painter.setPen(Qt::NoPen);
++    painter.setBrush(shadow);
++    painter.drawEllipse(QRectF(0.0, 0.0, 21.0, 21.0));
++
++    if (stateVisible && glow.isValid()) {
++        constexpr qreal glowWidth = 3.0;
++        constexpr qreal glowBias = 0.6;
++        const qreal bias = glowBias * 14.0 / 21.0;
++        const qreal glowRadius = 10.5 + bias - 0.9;
++        const qreal glowK0 = (10.5 - glowWidth + bias) / glowRadius;
++        QRadialGradient outerGlow(10.5, 10.5, glowRadius);
++        QColor transparentGlow = glow;
++        transparentGlow.setAlpha(0);
++        outerGlow.setColorAt(0.0, transparentGlow);
++        for (int i = 0; i < 8; ++i) {
++            const qreal stop = glowK0 + qreal(i) * (1.0 - glowK0) / 8.0;
++            QColor color = glow;
++            color.setAlphaF(color.alphaF() * (1.0 - qSqrt(qreal(i) / 8.0)));
++            outerGlow.setColorAt(stop, color);
++        }
++        outerGlow.setColorAt(1.0, transparentGlow);
++        painter.setBrush(outerGlow);
++        painter.drawEllipse(QRectF(0.0, 0.0, 21.0, 21.0));
++    }
++
++    painter.save();
++    painter.translate(0.0, 1.0);
++    constexpr qreal windowScale = 21.0 / 18.0;
++    const qreal slabSize = 12.33 * windowScale;
++    const QRectF slab((18.0 - 12.33) * 0.5 * windowScale, 1.665 * windowScale, slabSize, slabSize);
++    QLinearGradient fill(slab.topLeft(), slab.bottomLeft());
++    fill.setColorAt(0.0, pressed ? dark : light);
++    fill.setColorAt(1.0, pressed ? light : dark);
++    painter.setBrush(fill);
++
++    const qreal outlineWidth = side * (0.7 / 18.0);
++    QRectF outline = slab.adjusted(outlineWidth / 2.0, outlineWidth / 2.0, -outlineWidth / 2.0, -outlineWidth / 2.0);
++    QLinearGradient outlineGradient(outline.topLeft(), outline.bottomLeft());
++    outlineGradient.setColorAt(0.0, light);
++    outlineGradient.setColorAt(1.0, dark);
++    painter.setPen(QPen(outlineGradient, outlineWidth));
++    painter.drawEllipse(slab);
++    painter.restore();
++
++    // Oxygen's native Minimize and Maximize glyphs use a white foreground in
++    // both hovered and pressed states. Keep the palette-derived glow for the
++    // button halo, while assigning the glyph separately; this renderer returns
++    // before the generic caption contrast fallback can recolor it.
++    const QColor iconColor = stateVisible && kind != DolphinCaptionButton::Kind::Close ? QColor(Qt::white) : (stateVisible ? glow : foreground);
++    const qreal iconPenWidth = qMax<qreal>(1.1 * 21.0 / side, 1.2);
++    const auto drawGlyph = [&](qreal yOffset, const QColor &color) {
++        painter.save();
++        painter.translate(0.0, yOffset);
++        painter.setBrush(Qt::NoBrush);
++        painter.setPen(QPen(color, iconPenWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
++        switch (kind) {
++        case DolphinCaptionButton::Kind::Close:
++            painter.drawLine(QPointF(7.5, 7.5), QPointF(13.5, 13.5));
++            painter.drawLine(QPointF(13.5, 7.5), QPointF(7.5, 13.5));
++            break;
++        case DolphinCaptionButton::Kind::Minimize: {
++            const QPolygonF chevron{QPointF(7.5, 9.5), QPointF(10.5, 12.5), QPointF(13.5, 9.5)};
++            painter.drawPolyline(chevron);
++            break;
++        }
++        case DolphinCaptionButton::Kind::MaximizeRestore:
++            if (maximized) {
++                const QPolygonF restore{QPointF(7.5, 10.5), QPointF(10.5, 7.5), QPointF(13.5, 10.5), QPointF(10.5, 13.5)};
++                painter.drawPolygon(restore);
++            } else {
++                const QPolygonF chevron{QPointF(7.5, 11.5), QPointF(10.5, 8.5), QPointF(13.5, 11.5)};
++                painter.drawPolyline(chevron);
++            }
++            break;
++        }
++        painter.restore();
++    };
++
++    // Oxygen draws a slight light-color offset beneath the foreground glyph.
++    drawGlyph(1.5, light);
++    drawGlyph(0.0, iconColor);
++    painter.restore();
++}
 +
 +DecorationTheme selectedDecorationTheme()
 +{
@@ -367,6 +581,165 @@ index 0000000..6b10b28
 +    return best;
 +}
 +
++QColor captionHoverBackground(const QPalette &palette, const QColor &surface, bool pressed)
++{
++    const qreal minimumContrast = pressed ? 1.24 : 1.16;
++    const QPalette::ColorRole preferredRole = pressed ? QPalette::Mid : QPalette::Midlight;
++    const QColor preferred = palette.color(preferredRole);
++    if (preferred.isValid() && preferred.alpha() > 0
++        && colorContrast(glyphOverSurface(preferred, surface, 1.0), surface) >= minimumContrast) {
++        return preferred;
++    }
++
++    // Keep the result theme-driven. Choose the least contrasting palette role
++    // that still gives a distinct hover surface; use the light/dark boundary
++    // roles only when the normal button roles are too close to the titlebar.
++    QColor best;
++    qreal bestContrast = std::numeric_limits<qreal>::max();
++    const QPalette::ColorRole roles[] = {QPalette::Midlight, QPalette::Button, QPalette::Mid,
++                                         QPalette::Light, QPalette::Dark, QPalette::Highlight};
++    for (const QPalette::ColorRole role : roles) {
++        const QColor candidate = palette.color(role);
++        if (!candidate.isValid() || candidate.alpha() == 0) {
++            continue;
++        }
++        const qreal candidateContrast = colorContrast(glyphOverSurface(candidate, surface, 1.0), surface);
++        if (candidateContrast >= minimumContrast && candidateContrast < bestContrast) {
++            best = candidate;
++            bestContrast = candidateContrast;
++        }
++    }
++    return best.isValid() ? best : preferred;
++}
++
++QColor breezeCloseHoverColor(const QPalette &palette, const QColor &surface)
++{
++    const KColorScheme colorScheme(QPalette::Active, KColorScheme::Window);
++    QColor negative = colorScheme.foreground(KColorScheme::NegativeText).color();
++    if (!negative.isValid() || negative.alpha() == 0) {
++        negative = palette.color(QPalette::BrightText);
++    }
++    if (!negative.isValid() || negative.alpha() == 0) {
++        negative = paletteGlyphColor(palette, surface, 1.0);
++    }
++    return negative;
++}
++
++QString themeIconName(DolphinCaptionButton::Kind kind, bool maximized)
++{
++    switch (kind) {
++    case DolphinCaptionButton::Kind::Close:
++        return QStringLiteral("window-close");
++    case DolphinCaptionButton::Kind::Minimize:
++        return QStringLiteral("window-minimize");
++    case DolphinCaptionButton::Kind::MaximizeRestore:
++        return maximized ? QStringLiteral("window-restore") : QStringLiteral("window-maximize");
++    }
++    return {};
++}
++
++QIcon captionThemeIcon(DolphinCaptionButton::Kind kind, bool maximized)
++{
++    const QString name = themeIconName(kind, maximized);
++    QIcon icon = QIcon::fromTheme(name);
++    // Some icon themes publish only the symbolic freedesktop name. Prefer the
++    // regular action icon when present, then accept its symbolic equivalent.
++    if (icon.isNull()) {
++        icon = QIcon::fromTheme(name + QStringLiteral("-symbolic"));
++    }
++    return icon;
++}
++
++QColor averageIconGlyphColor(const QIcon &icon, const QSize &size)
++{
++    if (icon.isNull()) {
++        return {};
++    }
++    const QPixmap pixmap = icon.pixmap(size, QIcon::Normal, QIcon::Off);
++    if (pixmap.isNull()) {
++        return {};
++    }
++    const QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
++    qreal red = 0.0;
++    qreal green = 0.0;
++    qreal blue = 0.0;
++    qreal weight = 0.0;
++    for (int y = 0; y < image.height(); ++y) {
++        for (int x = 0; x < image.width(); ++x) {
++            const QColor pixel = image.pixelColor(x, y);
++            if (pixel.alpha() < 128) {
++                continue;
++            }
++            const qreal alpha = pixel.alphaF();
++            red += pixel.redF() * alpha;
++            green += pixel.greenF() * alpha;
++            blue += pixel.blueF() * alpha;
++            weight += alpha;
++        }
++    }
++    return weight > 0.0 ? QColor::fromRgbF(red / weight, green / weight, blue / weight) : QColor();
++}
++
++bool paintThemeCaptionIcon(QPainter &painter,
++                           const QIcon &icon,
++                           const QRect &targetRect,
++                           const QPalette &palette,
++                           const QColor &surface,
++                           const QColor &forcedGlyphColor = QColor())
++{
++    if (icon.isNull()) {
++        return false;
++    }
++
++    const QPixmap pixmap = icon.pixmap(targetRect.size(), QIcon::Normal, QIcon::Off);
++    if (pixmap.isNull()) {
++        return false;
++    }
++    QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
++
++    // Theme icons normally carry colours suited to their icon theme. If the
++    // result has poor contrast on the actual titlebar surface, retain its
++    // silhouette and alpha but recolour it using Dolphin's palette contrast
++    // adaptation, matching the existing Aurorae path.
++    qreal red = 0.0;
++    qreal green = 0.0;
++    qreal blue = 0.0;
++    qreal weight = 0.0;
++    for (int y = 0; y < image.height(); ++y) {
++        for (int x = 0; x < image.width(); ++x) {
++            const QColor pixel = image.pixelColor(x, y);
++            if (pixel.alpha() < 128) {
++                continue;
++            }
++            const qreal alpha = pixel.alphaF();
++            red += pixel.redF() * alpha;
++            green += pixel.greenF() * alpha;
++            blue += pixel.blueF() * alpha;
++            weight += alpha;
++        }
++    }
++    if (weight <= 0.0) {
++        return false;
++    }
++    const QColor average = QColor::fromRgbF(red / weight, green / weight, blue / weight);
++    if (forcedGlyphColor.isValid() || colorContrast(glyphOverSurface(average, surface, 1.0), surface) < 3.0) {
++        const QColor adapted = forcedGlyphColor.isValid() ? forcedGlyphColor : paletteGlyphColor(palette, surface, 1.0);
++        for (int y = 0; y < image.height(); ++y) {
++            for (int x = 0; x < image.width(); ++x) {
++                QColor pixel = image.pixelColor(x, y);
++                if (pixel.alpha() > 0) {
++                    pixel.setRed(adapted.red());
++                    pixel.setGreen(adapted.green());
++                    pixel.setBlue(adapted.blue());
++                    image.setPixelColor(x, y, pixel);
++                }
++            }
++        }
++    }
++    painter.drawImage(targetRect, image);
++    return true;
++}
++
 +qreal contrastAdjustedHoverOpacity(const QColor &fill, qreal currentOpacity, const QColor &surface, bool pressed)
 +{
 +    const qreal targetContrast = pressed ? 1.24 : 1.16;
@@ -416,8 +789,20 @@ index 0000000..6b10b28
 +    m_kwinConfigWatcher = KConfigWatcher::create(kwinConfig);
 +    connect(m_kwinConfigWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group, const QByteArrayList &names) {
 +        if (group.name() == QLatin1String("org.kde.kdecoration2")
-+            && (names.isEmpty() || names.contains(QByteArrayLiteral("library")) || names.contains(QByteArrayLiteral("theme")))) {
++            && (names.isEmpty() || names.contains(QByteArrayLiteral("library")) || names.contains(QByteArrayLiteral("theme")) || names.contains(QByteArrayLiteral("font")))) {
 +            reloadRenderer();
++        }
++    });
++    m_oxygenConfigWatcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("oxygenrc")));
++    connect(m_oxygenConfigWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group, const QByteArrayList &names) {
++        if (group.name() == QLatin1String("Windeco")
++            && (names.isEmpty() || names.contains(QByteArrayLiteral("ButtonSize")) || names.contains(QByteArrayLiteral("UseWindowColors")))) {
++            reloadRenderer();
++        }
++    });
++    connect(KIconLoader::global(), &KIconLoader::iconChanged, this, [this](int) {
++        if (!m_renderer) {
++            update();
 +        }
 +    });
 +    reloadRenderer();
@@ -428,7 +813,23 @@ index 0000000..6b10b28
 +bool DolphinCaptionButton::event(QEvent *event)
 +{
 +    const bool result = QAbstractButton::event(event);
-+    if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
++    if (m_kind == Kind::Close) {
++        switch (event->type()) {
++        case QEvent::Enter:
++        case QEvent::HoverEnter:
++            m_closePointerInside = true;
++            update();
++            break;
++        case QEvent::Leave:
++        case QEvent::HoverLeave:
++        case QEvent::Hide:
++            m_closePointerInside = false;
++            update();
++            break;
++        default:
++            break;
++        }
++    } else if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
 +        update();
 +    }
 +    return result;
@@ -436,7 +837,15 @@ index 0000000..6b10b28
 +
 +QSize DolphinCaptionButton::sizeHint() const
 +{
-+    // Matches the Aurorae theme's own 46x32 caption button aspect ratio.
++    if (m_oxygenDecorationSelected) {
++        return QSize(m_oxygenButtonSize, DolphinFrameless::TitleBarHeight);
++    }
++    // Breeze uses compact 24 logical-pixel button cells; the 32-pixel height
++    // keeps the controls top-anchored in Dolphin's 40-pixel titlebar. Aurorae
++    // assets and the neutral fallback retain their original 46x32 geometry.
++    if (m_breezeDecorationSelected) {
++        return QSize(24, 32);
++    }
 +    return QSize(46, 32);
 +}
 +
@@ -462,7 +871,24 @@ index 0000000..6b10b28
 +
 +void DolphinCaptionButton::reloadRenderer()
 +{
++    const QSize previousSize = size();
++    const bool previousBreezeMetrics = m_breezeDecorationSelected;
++    const bool previousOxygenMetrics = m_oxygenDecorationSelected;
++    const int previousOxygenButtonSize = m_oxygenButtonSize;
++    const int previousOxygenButtonSpacing = m_oxygenButtonSpacing;
++    const int previousOxygenLeadingInset = m_oxygenLeadingInset;
++    const bool previousOxygenUseWindowColors = m_oxygenUseWindowColors;
 +    const DecorationTheme selectedDecoration = selectedDecorationTheme();
++    m_auroraeDecorationSelected = !selectedDecoration.auroraeDirectory.isEmpty();
++    m_breezeDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("breeze"), Qt::CaseInsensitive);
++    m_oxygenDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("oxygen"), Qt::CaseInsensitive);
++    if (m_oxygenDecorationSelected) {
++        const OxygenMetrics metrics = oxygenMetrics();
++        m_oxygenButtonSize = metrics.buttonSize;
++        m_oxygenButtonSpacing = metrics.buttonSpacing;
++        m_oxygenLeadingInset = metrics.leadingInset;
++        m_oxygenUseWindowColors = metrics.useWindowColors;
++    }
 +    QString path;
 +    if (!selectedDecoration.auroraeDirectory.isEmpty()) {
 +        path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
@@ -476,6 +902,15 @@ index 0000000..6b10b28
 +            if (renderer->isValid()) {
 +                m_svgData = contents;
 +                m_renderer = std::move(renderer);
++                if (size() != sizeHint()) {
++                    setFixedSize(sizeHint());
++                }
++                if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
++                    || previousOxygenMetrics != m_oxygenDecorationSelected || previousOxygenButtonSize != m_oxygenButtonSize
++                    || previousOxygenButtonSpacing != m_oxygenButtonSpacing || previousOxygenLeadingInset != m_oxygenLeadingInset
++                    || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
++                    Q_EMIT captionMetricsChanged();
++                }
 +                update();
 +                return;
 +            }
@@ -483,6 +918,15 @@ index 0000000..6b10b28
 +    }
 +    m_renderer.reset();
 +    m_svgData.clear();
++    if (size() != sizeHint()) {
++        setFixedSize(sizeHint());
++    }
++    if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
++        || previousOxygenMetrics != m_oxygenDecorationSelected || previousOxygenButtonSize != m_oxygenButtonSize
++        || previousOxygenButtonSpacing != m_oxygenButtonSpacing || previousOxygenLeadingInset != m_oxygenLeadingInset
++        || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
++        Q_EMIT captionMetricsChanged();
++    }
 +    update();
 +}
 +
@@ -573,51 +1017,147 @@ index 0000000..6b10b28
 +            }
 +        }
 +    }
++    if (!rendered && m_oxygenDecorationSelected) {
++        const QPalette buttonPalette = palette();
++        const QPalette::ColorGroup backgroundGroup = m_windowActive ? QPalette::Active : QPalette::Inactive;
++        const QPalette::ColorGroup foregroundGroup = m_windowActive ? QPalette::Active : QPalette::Disabled;
++        const QPalette::ColorRole backgroundRole = m_oxygenUseWindowColors ? QPalette::Button : QPalette::Window;
++        const QPalette::ColorRole foregroundRole = m_oxygenUseWindowColors ? QPalette::ButtonText : QPalette::WindowText;
++        const QColor base = buttonPalette.color(backgroundGroup, backgroundRole);
++        const QColor foreground = buttonPalette.color(foregroundGroup, foregroundRole);
++        const KSharedConfig::Ptr oxygenConfig = KSharedConfig::openConfig(QStringLiteral("oxygenrc"));
++        const KColorScheme viewScheme(QPalette::Normal, KColorScheme::View, oxygenConfig);
++        const QColor hoverColor = viewScheme.decoration(KColorScheme::HoverColor).color();
++        const QColor negativeColor = viewScheme.foreground(KColorScheme::NegativeText).color();
++        paintOxygenCaptionButton(painter,
++                                 rect(),
++                                 m_kind,
++                                 m_maximized,
++                                 underMouse() || m_closePointerInside,
++                                 isDown(),
++                                 base,
++                                 foreground,
++                                 hoverColor,
++                                 negativeColor,
++                                 KColorScheme::contrastF(oxygenConfig));
++        return;
++    }
 +    if (!rendered) {
 +        // Neutral fallback for non-Aurorae decorations. Palette roles provide
-+        // contrast and hover feedback without depending on the widget style's
-+        // own frame or titlebar-control rendering.
-+        if (underMouse() || isDown()) {
-+            QColor surface = palette().color(isDown() ? QPalette::Mid : QPalette::Midlight);
-+            if (!surface.isValid() || surface.alpha() == 0) {
-+                surface = palette().color(QPalette::Button);
-+            }
-+            painter.fillRect(rect(), surface);
++        // contrast and hover feedback. The active icon theme supplies the
++        // glyph design; the vector below remains the fallback when unavailable.
++        const QPalette titleBarPalette = parentWidget() ? parentWidget()->palette() : palette();
++        QColor titleBarSurface = titleBarPalette.color(QPalette::Window);
++        if (!titleBarSurface.isValid() || titleBarSurface.alpha() == 0) {
++            titleBarSurface = palette().color(QPalette::Window);
 +        }
-+        QColor foreground = palette().color(QPalette::ButtonText);
-+        if (!foreground.isValid() || foreground.alpha() == 0) {
-+            foreground = palette().color(QPalette::WindowText);
-+        }
-+        painter.setPen(QPen(foreground, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-+        painter.setBrush(Qt::NoBrush);
-+        const qreal centerX = width() / 2.0;
-+        const qreal centerY = height() / 2.0;
-+        switch (m_kind) {
-+        case Kind::Close:
-+            painter.drawLine(QPointF(centerX - 5.0, centerY - 5.0), QPointF(centerX + 5.0, centerY + 5.0));
-+            painter.drawLine(QPointF(centerX + 5.0, centerY - 5.0), QPointF(centerX - 5.0, centerY + 5.0));
-+            break;
-+        case Kind::Minimize:
-+            painter.drawLine(QPointF(centerX - 6.0, centerY + 5.0), QPointF(centerX + 6.0, centerY + 5.0));
-+            break;
-+        case Kind::MaximizeRestore:
-+            if (m_maximized) {
-+                painter.drawRect(QRectF(centerX - 4.0, centerY - 5.0, 9.0, 8.0));
-+                painter.drawRect(QRectF(centerX - 6.0, centerY - 3.0, 9.0, 8.0));
++
++        QColor glyphSurface = titleBarSurface;
++        QColor forcedGlyphColor;
++        const bool pointerOverButton = m_kind == Kind::Close ? m_closePointerInside : underMouse();
++        if (pointerOverButton || isDown()) {
++            QColor hoverFill;
++            if (m_breezeDecorationSelected) {
++                const QColor titleBarText = paletteGlyphColor(titleBarPalette, titleBarSurface, 1.0);
++                if (m_kind == Kind::Close) {
++                    const QColor negativeColor = breezeCloseHoverColor(titleBarPalette, titleBarSurface);
++                    if (isDown()) {
++                        // Breeze uses a darker negative-action fill while the
++                        // close button is pressed, with the titlebar color as
++                        // its glyph.
++                        hoverFill = negativeColor.darker();
++                        forcedGlyphColor = titleBarSurface;
++                    } else {
++                        // Match Breeze's close hover: a negative-action circle
++                        // with the titlebar color as the X glyph. The explicit
++                        // color bypasses generic icon contrast recoloring.
++                        hoverFill = negativeColor;
++                        forcedGlyphColor = titleBarSurface;
++                        if (m_windowActive) {
++                            hoverFill = hoverFill.lighter();
++                        }
++                    }
++                } else if (isDown()) {
++                    hoverFill = KColorUtils::mix(titleBarSurface, titleBarText, 0.3);
++                    forcedGlyphColor = titleBarSurface;
++                } else {
++                    hoverFill = titleBarText;
++                    forcedGlyphColor = titleBarSurface;
++                }
++                painter.setPen(Qt::NoPen);
++                painter.setBrush(hoverFill);
++                painter.drawEllipse(QRectF((width() - 18.0) / 2.0, (height() - 18.0) / 2.0, 18.0, 18.0));
 +            } else {
-+                painter.drawRect(QRectF(centerX - 5.0, centerY - 5.0, 10.0, 10.0));
++                hoverFill = captionHoverBackground(palette(), titleBarSurface, isDown());
++                painter.fillRect(rect(), hoverFill);
 +            }
-+            break;
++            glyphSurface = glyphOverSurface(hoverFill, titleBarSurface, 1.0);
++        }
++
++        // Some active icon themes (including Qogir) ship window-close as a
++        // compound red-circle/X asset. Keep Breeze's hover background and X
++        // as independent paint operations by drawing its simple glyph below.
++        const bool drawBreezeCloseVector = m_breezeDecorationSelected && m_kind == Kind::Close;
++        const QIcon themeIcon = m_auroraeDecorationSelected || drawBreezeCloseVector ? QIcon() : captionThemeIcon(m_kind, m_maximized);
++        const QRect iconRect((width() - 18) / 2, (height() - 18) / 2, 18, 18);
++        if (!paintThemeCaptionIcon(painter, themeIcon, iconRect, titleBarPalette, glyphSurface, forcedGlyphColor)) {
++            QColor foreground = palette().color(QPalette::ButtonText);
++            if (!foreground.isValid() || foreground.alpha() == 0) {
++                foreground = palette().color(QPalette::WindowText);
++            }
++            if (m_breezeDecorationSelected && m_kind == Kind::Close && !pointerOverButton && !isDown()) {
++                // Match the idle Breeze glyph tone to the sibling controls.
++                // The close remains a vector so no icon-theme background can
++                // introduce its own circle behind the separately painted state.
++                const QColor siblingGlyph = averageIconGlyphColor(captionThemeIcon(Kind::Minimize, false), iconRect.size());
++                if (siblingGlyph.isValid()) {
++                    foreground = siblingGlyph;
++                }
++            }
++            if (forcedGlyphColor.isValid()) {
++                foreground = forcedGlyphColor;
++            } else if (colorContrast(glyphOverSurface(foreground, glyphSurface, foreground.alphaF()), glyphSurface) < 3.0) {
++                foreground = paletteGlyphColor(titleBarPalette, glyphSurface, foreground.alphaF());
++            }
++            if (m_breezeDecorationSelected && m_kind == Kind::Close) {
++                painter.setRenderHint(QPainter::Antialiasing, true);
++            }
++            painter.setPen(QPen(foreground, m_breezeDecorationSelected && m_kind == Kind::Close ? 1.01 : 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
++            painter.setBrush(Qt::NoBrush);
++            const qreal centerX = width() / 2.0;
++            const qreal centerY = height() / 2.0;
++            switch (m_kind) {
++            case Kind::Close:
++                if (m_breezeDecorationSelected) {
++                    painter.drawLine(QPointF(centerX - 4.0, centerY - 4.0), QPointF(centerX + 4.0, centerY + 4.0));
++                    painter.drawLine(QPointF(centerX + 4.0, centerY - 4.0), QPointF(centerX - 4.0, centerY + 4.0));
++                } else {
++                    painter.drawLine(QPointF(centerX - 5.0, centerY - 5.0), QPointF(centerX + 5.0, centerY + 5.0));
++                    painter.drawLine(QPointF(centerX + 5.0, centerY - 5.0), QPointF(centerX - 5.0, centerY + 5.0));
++                }
++                break;
++            case Kind::Minimize:
++                painter.drawLine(QPointF(centerX - 6.0, centerY + 5.0), QPointF(centerX + 6.0, centerY + 5.0));
++                break;
++            case Kind::MaximizeRestore:
++                if (m_maximized) {
++                    painter.drawRect(QRectF(centerX - 4.0, centerY - 5.0, 9.0, 8.0));
++                    painter.drawRect(QRectF(centerX - 6.0, centerY - 3.0, 9.0, 8.0));
++                } else {
++                    painter.drawRect(QRectF(centerX - 5.0, centerY - 5.0, 10.0, 10.0));
++                }
++                break;
++            }
 +        }
 +    }
 +
 +}
 diff --git a/src/dolphincaptionbutton.h b/src/dolphincaptionbutton.h
 new file mode 100644
-index 0000000..d10d56b
+index 0000000..9518475
 --- /dev/null
 +++ b/src/dolphincaptionbutton.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,95 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -637,7 +1177,8 @@ index 0000000..d10d56b
 +/**
 + * A window caption button (close/minimize/maximize) that renders using the same
 + * Aurorae SVG theme selected by KWin's active decoration. Non-Aurorae
-+ * decorations use a neutral palette-aware vector fallback.
++ * decorations use active icon-theme window icons, with a neutral
++ * palette-aware vector fallback.
 + */
 +class DolphinCaptionButton : public QAbstractButton
 +{
@@ -661,6 +1202,30 @@ index 0000000..d10d56b
 +    /** Whether the top-level window containing this button is the active (focused) window. */
 +    void setWindowActive(bool active);
 +
++    /** Whether the selected KWin decoration uses the compact Breeze button group. */
++    bool usesBreezeMetrics() const
++    {
++        return m_breezeDecorationSelected;
++    }
++
++    bool usesOxygenMetrics() const
++    {
++        return m_oxygenDecorationSelected;
++    }
++
++    int oxygenButtonSpacing() const
++    {
++        return m_oxygenButtonSpacing;
++    }
++
++    int oxygenLeadingInset() const
++    {
++        return m_oxygenLeadingInset;
++    }
++
++Q_SIGNALS:
++    void captionMetricsChanged();
++
 +protected:
 +    bool event(QEvent *event) override;
 +    void changeEvent(QEvent *event) override;
@@ -673,7 +1238,16 @@ index 0000000..d10d56b
 +    Kind m_kind;
 +    bool m_maximized = false;
 +    bool m_windowActive = true;
++    bool m_auroraeDecorationSelected = false;
++    bool m_breezeDecorationSelected = false;
++    bool m_oxygenDecorationSelected = false;
++    bool m_oxygenUseWindowColors = true;
++    bool m_closePointerInside = false;
++    int m_oxygenButtonSize = 0;
++    int m_oxygenButtonSpacing = 0;
++    int m_oxygenLeadingInset = 0;
 +    KConfigWatcher::Ptr m_kwinConfigWatcher;
++    KConfigWatcher::Ptr m_oxygenConfigWatcher;
 +    QByteArray m_svgData;
 +    std::unique_ptr<QSvgRenderer> m_renderer;
 +};
@@ -2407,10 +2981,10 @@ index edac345..58736af 100644
  #endif
 diff --git a/src/dolphintitlebar.cpp b/src/dolphintitlebar.cpp
 new file mode 100644
-index 0000000..73563fa
+index 0000000..2027dd0
 --- /dev/null
 +++ b/src/dolphintitlebar.cpp
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,312 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -2533,22 +3107,42 @@ index 0000000..73563fa
 +    setMouseTracking(true);
 +    setFixedHeight(DolphinFrameless::TitleBarHeight);
 +
-+    auto *layout = new QHBoxLayout(this);
-+    // Flush with zero margin so the close button's hover highlight lines up
-+    // exactly with the window's physical top-left corner and its rounded-corner
-+    // mask, the way a native Aurorae-decorated window's button does.
-+    layout->setContentsMargins(0, 0, 0, 0);
-+    layout->setSpacing(0);
++    m_layout = new QHBoxLayout(this);
++    // Aurorae keeps the original zero-edge button placement. Breeze and
++    // Oxygen get their decoration-specific button-group insets below.
++    m_layout->setSpacing(0);
 +
 +    // Window buttons on the left, close/minimise/maximise, to match
-+    // Sean's KWin ButtonsOnLeft=XIA setup.
-+    m_closeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Close, this);
-+    m_minimizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Minimize, this);
-+    m_maximizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::MaximizeRestore, this);
-+    layout->addWidget(m_closeButton, 0, Qt::AlignTop);
-+    layout->addWidget(m_minimizeButton, 0, Qt::AlignTop);
-+    layout->addWidget(m_maximizeButton, 0, Qt::AlignTop);
-+    layout->addSpacing(8);
++    // Sean's KWin ButtonsOnLeft=XIA setup. The nested group lets Oxygen use
++    // its own button spacing while leaving the titlebar-to-tab gap unchanged.
++    m_captionGroup = new QWidget(this);
++    m_captionLayout = new QHBoxLayout(m_captionGroup);
++    m_captionLayout->setContentsMargins(0, 0, 0, 0);
++    m_captionLayout->setSpacing(0);
++    m_closeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Close, m_captionGroup);
++    m_minimizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::Minimize, m_captionGroup);
++    m_maximizeButton = new DolphinCaptionButton(DolphinCaptionButton::Kind::MaximizeRestore, m_captionGroup);
++    m_captionLayout->addWidget(m_closeButton, 0, Qt::AlignTop);
++    m_captionLayout->addWidget(m_minimizeButton, 0, Qt::AlignTop);
++    m_captionLayout->addWidget(m_maximizeButton, 0, Qt::AlignTop);
++    m_layout->addWidget(m_captionGroup, 0, Qt::AlignTop);
++    m_layout->addSpacing(8);
++    const auto updateCaptionMetrics = [this] {
++        // Breeze's native centers are 24 logical pixels apart. Oxygen reads
++        // its button size and spacing from oxygenrc and the decoration font.
++        // Qt scales both layouts using the active screen's device-pixel ratio.
++        const bool oxygen = m_closeButton->usesOxygenMetrics();
++        const int leadingInset = oxygen ? m_closeButton->oxygenLeadingInset() : (m_closeButton->usesBreezeMetrics() ? 2 : 0);
++        m_captionLayout->setSpacing(oxygen ? m_closeButton->oxygenButtonSpacing() : 0);
++        const int groupWidth = m_closeButton->width() + m_minimizeButton->width() + m_maximizeButton->width()
++            + 2 * m_captionLayout->spacing();
++        m_captionGroup->setFixedSize(groupWidth, DolphinFrameless::TitleBarHeight);
++        m_layout->setContentsMargins(leadingInset, 0, 0, 0);
++        updateTitleBarTabs();
++    };
++    connect(m_closeButton, &DolphinCaptionButton::captionMetricsChanged, this, updateCaptionMetrics);
++    connect(m_minimizeButton, &DolphinCaptionButton::captionMetricsChanged, this, updateCaptionMetrics);
++    connect(m_maximizeButton, &DolphinCaptionButton::captionMetricsChanged, this, updateCaptionMetrics);
 +
 +    connect(m_closeButton, &DolphinCaptionButton::clicked, this, [this] {
 +        window()->close();
@@ -2596,9 +3190,10 @@ index 0000000..73563fa
 +    m_overflowButton->hide();
 +    tabAreaLayout->addWidget(m_overflowButton, 0, Qt::AlignLeft | Qt::AlignTop);
 +    tabAreaLayout->addStretch(1);
-+    layout->addWidget(tabArea, 0, Qt::AlignTop);
++    m_layout->addWidget(tabArea, 0, Qt::AlignTop);
 +
-+    layout->addStretch(1); // Keep unused titlebar space available for dragging.
++    m_layout->addStretch(1); // Keep unused titlebar space available for dragging.
++    updateCaptionMetrics();
 +    updateTitleBarTabs();
 +
 +
@@ -2624,7 +3219,7 @@ index 0000000..73563fa
 +void DolphinTitleBar::updateTitleBarTabs()
 +{
 +    const int n = m_tabBar->count();
-+    const int captionWidth = m_closeButton->width() + m_minimizeButton->width() + m_maximizeButton->width();
++    const int captionWidth = m_layout->contentsMargins().left() + m_captionGroup->width();
 +    constexpr int buttonSpacing = 8;
 +    constexpr int dragSpace = 32;
 +    constexpr int preferredTabWidth = 200;
@@ -2704,10 +3299,10 @@ index 0000000..73563fa
 +}
 diff --git a/src/dolphintitlebar.h b/src/dolphintitlebar.h
 new file mode 100644
-index 0000000..411bbb4
+index 0000000..1151a30
 --- /dev/null
 +++ b/src/dolphintitlebar.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,69 @@
 +/*
 + * SPDX-FileCopyrightText: 2026 KDE Contributors
 + *
@@ -2721,7 +3316,9 @@ index 0000000..411bbb4
 +
 +class DolphinCaptionButton;
 +class DolphinTabBar;
++class QHBoxLayout;
 +class QToolButton;
++class QWidget;
 +
 +/**
 + * The Chrome-style title bar row used when GeneralSettings::tabsInTitleBar() is enabled:
@@ -2766,6 +3363,9 @@ index 0000000..411bbb4
 +    DolphinCaptionButton *m_closeButton;
 +    DolphinCaptionButton *m_minimizeButton;
 +    DolphinCaptionButton *m_maximizeButton;
++    QHBoxLayout *m_layout;
++    QWidget *m_captionGroup;
++    QHBoxLayout *m_captionLayout;
 +    DolphinTabBar *m_tabBar;
 +    QToolButton *m_overflowButton;
 +    void updateTitleBarTabs();
