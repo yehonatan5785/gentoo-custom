@@ -4,5 +4,5 @@
 	<maintainer type="person">
 		<name>Sean</name>
 	</maintainer>
-	<longdescription>Optional Frost desktop themes for Aurorae window decorations, Kvantum, and KDE colour schemes.</longdescription>
+	<longdescription>Optional Frost desktop themes for Aurorae window decorations and KDE colour schemes. The optional kvantum USE flag installs FrostLight and FrostDark Kvantum styles plus a paired Frost name. The enhanced overlay Kvantum build resolves the paired Frost name from the effective KDE colour scheme; explicit FrostLight, FrostDark and other theme choices remain unchanged. Process-local selection is available to applications built with Frost integration and does not edit user configuration.</longdescription>
 </pkgmetadata>
