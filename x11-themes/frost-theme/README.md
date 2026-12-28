@@ -18,3 +18,68 @@ The generation tool attribution does not assert that AI generation guarantees
 originality or establishes exclusive copyright ownership. The files carry no
 separate third-party attribution or provenance information beyond the Aurorae
 license metadata and the Kvantum author fields.
+
+## Optional Kvantum styles
+
+The `kvantum` USE flag controls installation of the Kvantum theme files and the
+`x11-themes/kvantum` runtime dependency. The flag is off by default. Aurorae
+decorations and KDE colour schemes remain available without Kvantum.
+
+When Kvantum is the selected Qt style, choose `Frost` in Kvantum Manager to
+use the paired theme name. The enhanced overlay Kvantum build resolves that
+name to Frost or FrostDark from the effective KDE colour scheme. When KDE
+does not expose a scheme name, Kvantum reads the effective window background
+from `kdeglobals`. Upstream
+Kvantum retains its usual `kvantum` / `kvantum-dark` style-instance behavior.
+Explicit `FrostLight`, `FrostDark`, and other selected theme names are not
+changed by paired-theme resolution.
+
+The paired choice is resolved when an application starts. Restart Dolphin
+after changing the KDE colour scheme or Kvantum theme. After rebuilding
+Kvantum, log out of Plasma and back in, then restart Kvantum Manager and
+affected Qt applications.
+
+User-local Kvantum theme files take precedence over the installed theme. For
+example, `~/.config/Kvantum/Frost/` (or `$XDG_CONFIG_HOME/Kvantum/Frost/`)
+overrides `/usr/share/Kvantum/Frost/`. Review any local copy before changing
+it if the installed assets do not appear.
+
+An application built with its optional `frost` USE flag selects Frost locally
+before Qt initializes its application style. To opt out for one launch, or
+select a specific variant, use:
+
+```sh
+env FROST_KVANTUM_THEME=system dolphin
+```
+
+Set `FROST_KVANTUM_THEME=Frost`, `FrostLight`, `FrostDark`, or another theme
+name to select it for that process. The startup integration
+sets the style and theme before `QApplication`, then restores the prior
+environment so child applications do not inherit the request. It does not
+write `kdeglobals`, `kwinrc`, `kvantum.kvconfig`, or change `XDG_CONFIG_HOME`.
+Dolphin's optional `frost` USE flag pulls in this package with its `kvantum`
+flag and enhanced Kvantum automatically. If Dolphin's `frost` flag is off, it
+has no Frost dependency, but its separate `kvantum` flag can still request
+enhanced Kvantum for other translucent themes. Enabling both Dolphin flags
+combines Frost's local theme selection with the generic Kvantum integration.
+With both flags off, neither dependency is added by Dolphin.
+
+FrostDark and FrostLight use a translucent black dock overlay with 8% opacity
+to give Dolphin's Places sidebar a subtle tonal separation while retaining the
+existing translucent window surface and blur. The Frost Kvantum profiles opt in
+to painting that configured Dock interior behind Dolphin's Places panel. The
+paint hook is limited to Dolphin when this Frost theme setting is enabled; it
+does not change other Kvantum themes, Breeze, Oxygen, or applications using
+other Qt styles.
+
+
+LOSP accent palette
+-------------------
+
+The application accent uses LOSP's truecolour `LOSP_TEAL` value, RGB
+`16,200,200` (`#10C8C8`), from the LOSP build setup. Frost Light uses a darker
+teal for link text so it remains readable against light surfaces; selection
+foregrounds are dark on the bright teal selection. Frost Dark retains light
+text over its translucent teal selection. Neutral surfaces, transparency, blur,
+and the 8% sidebar tint are unchanged. The Frost Aurorae decoration assets
+remain unchanged by the application accent update.

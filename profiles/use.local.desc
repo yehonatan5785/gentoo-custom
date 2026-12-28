@@ -1,0 +1,4 @@
+kde-apps/dolphin:frost - Activate Frost locally in Dolphin without changing global KDE settings
+x11-themes/frost-theme:kvantum - Install the Frost Kvantum themes and paired light/dark selection
+x11-themes/kvantum:blur-owner - Enable application-managed per-window blur regions
+x11-themes/kvantum:frost-theme - Enable paired Frost selection and Dolphin Places surface rendering
