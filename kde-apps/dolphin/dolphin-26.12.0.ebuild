@@ -16,7 +16,7 @@ HOMEPAGE="https://apps.kde.org/dolphin/ https://userbase.kde.org/Dolphin"
 LICENSE="GPL-2" # TODO: CHECK
 SLOT="6"
 KEYWORDS="~amd64 ~arm64 ~loong ~ppc64 ~riscv ~x86"
-IUSE="kvantum semantic-desktop telemetry"
+IUSE="frost kvantum semantic-desktop telemetry"
 
 # slot op: Uses Qt::GuiPrivate for qtx11extras_p.h
 DEPEND="
@@ -58,6 +58,7 @@ DEPEND="
 RDEPEND="${DEPEND}
 	>=kde-apps/kio-extras-${PVCUT}:6
 	>=kde-apps/thumbnailers-${PVCUT}:6
+	frost? ( x11-themes/frost-theme[kvantum] )
 	kvantum? ( >=x11-themes/kvantum-1.1.9-r1[blur-owner,kde] )
 "
 
@@ -65,6 +66,13 @@ PATCHES=(
 	"${FILESDIR}/dolphin-tabs-in-titlebar-26.12.patch"
 	"${FILESDIR}/dolphin-info-dock-no-baloo-26.12.patch"
 )
+
+src_prepare() {
+	if use frost; then
+		PATCHES+=( "${FILESDIR}/dolphin-frost-process-theme-26.12.patch" )
+	fi
+	ecm_src_prepare
+}
 
 CMAKE_SKIP_TESTS=(
 	servicemenuinstaller # requires ruby, no thanks

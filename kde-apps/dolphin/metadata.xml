@@ -10,6 +10,7 @@
 		<remote-id type="kde-invent">system/dolphin</remote-id>
 	</upstream>
 	<use>
+		<flag name="frost">Enable process-local Frost theme activation for this application</flag>
 		<flag name="kvantum">Enable optional enhanced Kvantum blur-region support for custom titlebar tabs</flag>
 	</use>
 </pkgmetadata>
