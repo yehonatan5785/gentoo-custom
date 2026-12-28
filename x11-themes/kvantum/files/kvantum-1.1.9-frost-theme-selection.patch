@@ -1,0 +1,169 @@
+diff --git a/doc/Frost-Theme-Selection b/doc/Frost-Theme-Selection
+new file mode 100644
+index 0000000..3c5cb10
+--- /dev/null
++++ b/doc/Frost-Theme-Selection
+@@ -0,0 +1,34 @@
++Frost paired theme and process-local selection
++==============================================
++
++When the selected Kvantum theme is exactly `Frost`, the enhanced style reads
++the KDE color-scheme name from `kdeglobals`, then reads
++`Colors:Window/BackgroundNormal` from its matching file under
++`color-schemes/`. If the scheme name, file, or window color is unavailable, it
++uses the effective `Colors:Window/BackgroundNormal` value stored in
++`kdeglobals`. A dark window
++background selects `FrostDark`; a light background selects the paired `Frost`
++theme. If neither color is available, Kvantum retains its existing
++style-instance fallback. Explicit `FrostLight`, `FrostDark`, and other theme
++names are not rewritten.
++
++Applications built with the optional Frost integration set
++`QT_STYLE_OVERRIDE=kvantum` and `KVANTUM_THEME_DEFAULT=Frost` before creating
++`QApplication`. This is a process-local default and does not alter any stored
++theme. A matching Kvantum `[Applications]` assignment takes priority. The
++application restores its prior environment immediately after style
++initialization, so later child applications do not inherit the request.
++
++For an explicit process-local choice, set `FROST_KVANTUM_THEME` before launch:
++
++    FROST_KVANTUM_THEME=Frost dolphin
++
++`FrostLight`, `FrostDark`, or another Kvantum name select that theme for the
++requesting process. `FROST_KVANTUM_THEME=system` opts out and uses the normal
++system style and theme without setting a Qt override.
++
++Kvantum consumes the process-local theme variables during style construction.
++Neither side writes KDE or Kvantum configuration or redirects
++`XDG_CONFIG_HOME`. The process default respects per-application Kvantum
++assignments; the explicit environment choice takes precedence for that one
++process.
+diff --git a/style/Kvantum.cpp b/style/Kvantum.cpp
+index 449f0c2..7835910 100644
+--- a/style/Kvantum.cpp
++++ b/style/Kvantum.cpp
+@@ -149,0 +150,84 @@ static inline QString getName(const QColor &col)
++/* Read the effective KDE scheme without changing any configuration. The
++   scheme's Window background is more reliable than guessing from its name. */
++static bool kdeSchemePrefersDark(const QString &configHome, bool fallback)
++{
++  const QString kdeGlobals = QStringLiteral("%1/kdeglobals").arg(configHome);
++  if (!QFile::exists(kdeGlobals)) return fallback;
++
++  QSettings kdeSettings(kdeGlobals, QSettings::NativeFormat);
++  kdeSettings.beginGroup(KL1("General"));
++  QString schemeName = kdeSettings.value(KL1("ColorScheme")).toString();
++  kdeSettings.endGroup();
++  if (schemeName.isEmpty())
++    schemeName = kdeSettings.value(KL1("ColorScheme")).toString();
++
++  QVariant backgroundValue;
++  if (!schemeName.isEmpty())
++  {
++    const QString schemePath = QStandardPaths::locate(
++        QStandardPaths::GenericDataLocation,
++        QStringLiteral("color-schemes/%1.colors").arg(schemeName));
++    if (!schemePath.isEmpty())
++    {
++      QSettings schemeSettings(schemePath, QSettings::IniFormat);
++      schemeSettings.beginGroup(KL1("Colors:Window"));
++      backgroundValue = schemeSettings.value(KL1("BackgroundNormal"));
++      schemeSettings.endGroup();
++    }
++  }
++
++  const auto colorFromValue = [](const QVariant &value) {
++    QStringList channels = value.toStringList();
++    if (channels.size() != 3)
++      channels = value.toString().split(QLatin1Char(','), Qt::SkipEmptyParts);
++    if (channels.size() == 3)
++    {
++      bool redOk = false;
++      bool greenOk = false;
++      bool blueOk = false;
++      const int red = channels.at(0).toInt(&redOk);
++      const int green = channels.at(1).toInt(&greenOk);
++      const int blue = channels.at(2).toInt(&blueOk);
++      if (redOk && greenOk && blueOk)
++        return QColor(red, green, blue);
++    }
++    return QColor(value.toString());
++  };
++
++  QColor windowColor = colorFromValue(backgroundValue);
++  if (!windowColor.isValid())
++  {
++    kdeSettings.beginGroup(KL1("Colors:Window"));
++    windowColor = colorFromValue(kdeSettings.value(KL1("BackgroundNormal")));
++    kdeSettings.endGroup();
++  }
++  if (windowColor.isValid())
++    return luminance(windowColor) < 0.35;
++
++  if (schemeName.contains(KL1("dark"), Qt::CaseInsensitive)) return true;
++  if (schemeName.contains(KL1("light"), Qt::CaseInsensitive)) return false;
++  return fallback;
++}
++
++/* Read a process override once: a style manager may construct Kvantum more
++   than once during startup, but the one-shot environment must not leak to
++   child applications or disappear before a later style construction. */
++struct ProcessThemeSelection
++{
++  QString overrideTheme;
++  QString defaultTheme;
++};
++
++static const ProcessThemeSelection &processThemeSelection()
++{
++  static const ProcessThemeSelection selection = [] {
++    ProcessThemeSelection value;
++    value.overrideTheme = QString::fromUtf8(qgetenv("KVANTUM_THEME_OVERRIDE"));
++    value.defaultTheme = QString::fromUtf8(qgetenv("KVANTUM_THEME_DEFAULT"));
++    qunsetenv("KVANTUM_THEME_OVERRIDE");
++    qunsetenv("KVANTUM_THEME_DEFAULT");
++    return value;
++  }();
++  return selection;
++}
++
+@@ -171,0 +256 @@ Style::Style(bool useDark) : QCommonStyle()
++  bool applicationThemeAssigned = false;
+@@ -221,0 +307 @@ Style::Style(bool useDark) : QCommonStyle()
++            applicationThemeAssigned = true;
+@@ -229,0 +316,15 @@ Style::Style(bool useDark) : QCommonStyle()
++  // A process-local override is opt-in and takes precedence over the stored
++  // global and per-application choices only for this process. Consume it now,
++  // during style construction, so children launched later do not inherit it.
++  const ProcessThemeSelection &processTheme = processThemeSelection();
++  if (!processTheme.overrideTheme.isEmpty())
++    theme = processTheme.overrideTheme;
++  else if (!applicationThemeAssigned && !processTheme.defaultTheme.isEmpty())
++    theme = processTheme.defaultTheme;
++
++  // Frost is the only paired name with automatic scheme resolution. Explicit
++  // FrostLight, FrostDark, other names, and application mappings to other
++  // themes continue through Kvantum's standard selection path unchanged.
++  if (theme == QLatin1String("Frost"))
++    useDark = kdeSchemePrefersDark(xdg_config_home, useDark);
++
+--- a/kvantummanager/KvantumManager.cpp
++++ b/kvantummanager/KvantumManager.cpp
+@@ -2015,13 +2015,15 @@
+             if (!folder.contains ("#") && isThemeDir (path))
+             {
+                 if (!list.contains (folder) // a user theme with the same name takes priority
+-                    && !list.contains (folder + modifiedSuffix_))
++                    && !list.contains (folder + modifiedSuffix_)
++                    && !rootList.contains (folder))
+                 {
+                     rootList.append (folder);
+                 }
+                 if (isLightWithDarkDir (path)
+                     && !list.contains (folder + "Dark")
+-                    && !list.contains (folder + "Dark" + modifiedSuffix_))
++                    && !list.contains (folder + "Dark" + modifiedSuffix_)
++                    && !rootList.contains (folder + "Dark"))
+                 {
+                     rootList.append (folder + "Dark");
+                 }

@@ -20,7 +20,7 @@ S="${WORKDIR}/${PN^}-${PV}/${PN^}"
 LICENSE="GPL-3"
 SLOT="0"
 KEYWORDS="~amd64 ~arm64 ~ppc64 ~riscv ~x86"
-IUSE="+blur-owner kde X"
+IUSE="+blur-owner frost-theme kde X"
 
 RESTRICT="test" # no tests
 
@@ -43,6 +43,12 @@ BDEPEND="
 VERIFY_SIG_OPENPGP_KEY_PATH="/usr/share/openpgp-keys/tsujan.asc"
 
 src_prepare() {
+	if use frost-theme; then
+		PATCHES+=(
+			"${FILESDIR}/kvantum-1.1.9-frost-theme-selection.patch"
+			"${FILESDIR}/kvantum-1.1.9-frost-places-surface.patch"
+		)
+	fi
 	if use blur-owner; then
 		PATCHES+=( "${FILESDIR}/kvantum-1.1.9-application-managed-blur.patch" )
 	fi
@@ -57,4 +63,11 @@ src_configure() {
 		-DWITHOUT_X11=$(usex !X)
 	)
 	cmake_src_configure
+}
+
+src_install() {
+	cmake_src_install
+	if use frost-theme; then
+		dodoc "${S}/doc/Frost-Theme-Selection"
+	fi
 }

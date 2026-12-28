@@ -7,6 +7,7 @@
 	</upstream>
 	<use>
 		<flag name="blur-owner">Enable the optional per-window blur ownership contract used by custom-titlebar applications</flag>
+		<flag name="frost-theme">Enable paired Frost theme selection, the process-local Kvantum theme override, and theme-controlled Dolphin Places surface rendering</flag>
 		<flag name="kde">Build KDE integration, including KWindowEffects blur support</flag>
 	</use>
 </pkgmetadata>

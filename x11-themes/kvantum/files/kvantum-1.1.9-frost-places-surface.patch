@@ -1,0 +1,47 @@
+diff --git a/style/eventFiltering.cpp b/style/eventFiltering.cpp
+index 8b59ef4..99f6619 100644
+--- a/style/eventFiltering.cpp
++++ b/style/eventFiltering.cpp
+@@ -158,0 +159,16 @@ bool Style::eventFilter(QObject *o, QEvent *e)
++      else if (isDolphin_ && hspec_.transparent_dolphin_places
++               && w->inherits("PlacesPanel"))
++      {
++        const frame_spec fspec = getFrameSpec(KSL("Dock"));
++        const interior_spec ispec = getInteriorSpec(KSL("Dock"));
++        if (ispec.hasInterior && !ispec.element.isEmpty())
++        {
++          QPainter p(w);
++          p.setClipRegion(static_cast<QPaintEvent*>(e)->region());
++          QStyleOption option;
++          option.initFrom(w);
++          const QString element = ispec.element + KL1("-") + getState(&option, w);
++          renderInterior(&p, w->rect(), fspec, ispec, element);
++          renderFrame(&p, w->rect(), fspec, element);
++        }
++      }
+diff --git a/style/polishing.cpp b/style/polishing.cpp
+index c96553f..d1923eb 100644
+--- a/style/polishing.cpp
++++ b/style/polishing.cpp
+@@ -1019,0 +1020,4 @@ void Style::polish(QWidget *widget)
++
++  if (isDolphin_ && hspec_.transparent_dolphin_places
++      && widget->inherits("PlacesPanel"))
++    widget->installEventFilter(this);
+diff --git a/style/themeconfig/ThemeConfig.cpp b/style/themeconfig/ThemeConfig.cpp
+index 2dc5116..6aeced7 100644
+--- a/style/themeconfig/ThemeConfig.cpp
++++ b/style/themeconfig/ThemeConfig.cpp
+@@ -1138,0 +1139,3 @@ hacks_spec ThemeConfig::getHacksSpec() const
++  v = getValue(KSL("Hacks"),KSL("transparent_dolphin_places"));
++  r.transparent_dolphin_places = v.toBool();
++
+diff --git a/style/themeconfig/specs.h b/style/themeconfig/specs.h
+index e5678eb..a9859bb 100644
+--- a/style/themeconfig/specs.h
++++ b/style/themeconfig/specs.h
+@@ -264,0 +265,2 @@ typedef struct {
++  /* paint the configured Dock interior behind Dolphin's Places panel */
++  bool transparent_dolphin_places;
+@@ -560,0 +563 @@ static inline void default_hacks_spec(hacks_spec &hspec) {
++  hspec.transparent_dolphin_places = false;
