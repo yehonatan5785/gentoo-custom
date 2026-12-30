@@ -52,6 +52,12 @@ src_prepare() {
 	if use blur-owner; then
 		PATCHES+=( "${FILESDIR}/kvantum-1.1.9-application-managed-blur.patch" )
 	fi
+	if use frost-theme; then
+		PATCHES+=(
+			"${FILESDIR}/kvantum-1.1.9-frost-accent-inheritance.patch"
+			"${FILESDIR}/kvantum-1.1.9-frost-palette-preview.patch"
+		)
+	fi
 	cmake_src_prepare
 }
 

@@ -1,0 +1,318 @@
+--- a/style/Kvantum.h
++++ b/style/Kvantum.h
+@@ -20,6 +20,8 @@
+ 
+ #include <QCommonStyle>
+ #include <QMap>
++#include <QCache>
++#include <QByteArray>
+ #include <QItemDelegate>
+ #include <QAbstractItemView>
+ #include <QToolButton>
+@@ -179,6 +181,9 @@
+     /* Set theme dependencies. */
+     void setupThemeDeps();
+ 
++    /* Return the Frost SVG variant for the active QStyleOption palette. */
++    QSvgRenderer *themeRendererForPalette(const QPalette &palette) const;
++
+     /* Render the element from the SVG file into the given bounds. */
+     bool renderElement(QPainter *painter,
+                        const QString &element,
+@@ -453,6 +458,9 @@
+   private:
+     QSvgRenderer *defaultRndr_, *themeRndr_;
+     ThemeConfig *defaultSettings_, *themeSettings_, *settings_;
++    QByteArray themeSvgData_;
++    mutable QCache<QString, QSvgRenderer> paletteThemeRenderers_;
++    mutable const QPalette *renderPalette_;
+ 
+     QString xdg_config_home;
+ 
+--- a/style/Kvantum.cpp
++++ b/style/Kvantum.cpp
+@@ -76,6 +76,23 @@
+ namespace Kvantum
+ {
+ 
++namespace
++{
++class RenderPaletteScope
++{
++public:
++  RenderPaletteScope(const QPalette *&target, const QPalette *palette)
++    : target_(target), previous_(target)
++  {
++    target_ = palette;
++  }
++  ~RenderPaletteScope() { target_ = previous_; }
++private:
++  const QPalette *&target_;
++  const QPalette *previous_;
++};
++}
++
+ static inline qreal luminance(const QColor &col);
+ 
+ /* Read the effective KDE accent and semantic palette colors from kdeglobals.
+@@ -218,18 +235,13 @@
+                           sourceAlpha);
+ }
+ 
+-static bool loadThemeSvg(QSvgRenderer *renderer,
+-                         const QString &path,
+-                         const bool frostTheme,
+-                         const QColor &accent,
+-                         const QColor &focus)
+-{
+-  if (!frostTheme || !accent.isValid())
+-    return renderer->load(path);
+-  QFile file(path);
+-  if (!file.open(QIODevice::ReadOnly))
+-    return renderer->load(path);
+-  QByteArray svg = file.readAll();
++static QByteArray recolorFrostSvg(const QByteArray &sourceSvg,
++                                  const QColor &accent,
++                                  const QColor &focus)
++{
++  QByteArray svg = sourceSvg;
++  if (!accent.isValid())
++    return svg;
+   static const QRegularExpression colorPattern(QLatin1String("#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?"));
+   QRegularExpressionMatchIterator matches = colorPattern.globalMatch(QString::fromUtf8(svg));
+   QList<QPair<QString, QString>> replacements;
+@@ -244,7 +256,30 @@
+   }
+   for (const auto &replacement : replacements)
+     svg.replace(replacement.first.toLatin1(), replacement.second.toLatin1());
+-  return renderer->load(svg);
++  return svg;
++}
++
++static bool loadThemeSvg(QSvgRenderer *renderer,
++                         const QString &path,
++                         const bool frostTheme,
++                         const QColor &accent,
++                         const QColor &focus,
++                         QByteArray *sourceSvg)
++{
++  if (!frostTheme)
++  {
++    if (sourceSvg) sourceSvg->clear();
++    return renderer->load(path);
++  }
++  QFile file(path);
++  if (!file.open(QIODevice::ReadOnly))
++  {
++    if (sourceSvg) sourceSvg->clear();
++    return renderer->load(path);
++  }
++  const QByteArray svg = file.readAll();
++  if (sourceSvg) *sourceSvg = svg;
++  return renderer->load(recolorFrostSvg(svg, accent, focus));
+ }
+ 
+ // Taken from https://www.w3.org/TR/WCAG20/.
+@@ -385,6 +420,8 @@
+ 
+   settings_ = defaultSettings_ = themeSettings_ = nullptr;
+   defaultRndr_ = themeRndr_ = nullptr;
++  paletteThemeRenderers_.setMaxCost(32);
++  renderPalette_ = nullptr;
+ 
+   noComposite_ = false;
+ 
+@@ -748,8 +785,35 @@
+   return false;
+ }
+ 
++QSvgRenderer *Style::themeRendererForPalette(const QPalette &palette) const
++{
++  if (themeSvgData_.isEmpty() || !themeRndr_ || !themeRndr_->isValid())
++    return themeRndr_;
++
++  QColor accent = palette.color(QPalette::Active, QPalette::Highlight);
++  if (!accent.isValid())
++    return themeRndr_;
++  accent.setAlpha(255);
++  const QColor focus = accent;
++  const QString key = accent.name(QColor::HexRgb);
++  if (QSvgRenderer *renderer = paletteThemeRenderers_.object(key))
++    return renderer;
++
++  auto *renderer = new QSvgRenderer();
++  if (!renderer->load(recolorFrostSvg(themeSvgData_, accent, focus))
++      || !renderer->isValid())
++  {
++    delete renderer;
++    return themeRndr_;
++  }
++  paletteThemeRenderers_.insert(key, renderer);
++  return renderer;
++}
++
+ void Style::setTheme(const QString &baseThemeName, bool useDark)
+ {
++  paletteThemeRenderers_.clear();
++  themeSvgData_.clear();
+   const bool frostTheme = (baseThemeName == QLatin1String("Frost")
+                            || baseThemeName == QLatin1String("FrostLight")
+                            || baseThemeName == QLatin1String("FrostDark"));
+@@ -886,7 +950,7 @@
+         if (!userSvg.isEmpty())
+         {
+           themeRndr_ = new QSvgRenderer();
+-          loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus);
++          loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus, &themeSvgData_);
+         }
+         if (themeSettings_ || themeRndr_)
+         {
+@@ -952,7 +1016,7 @@
+       if (!userSvg.isEmpty())
+       { // user theme
+         themeRndr_ = new QSvgRenderer();
+-        loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus);
++        loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus, &themeSvgData_);
+       }
+       else
+       {
+@@ -965,7 +1029,7 @@
+             if (QFile::exists(temp))
+             {
+               themeRndr_ = new QSvgRenderer();
+-              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+             }
+             else if (!isThemeDir(QString(DATADIR) + "/Kvantum", themeName) // config shouldn't be found
+                      && isThemeDir(QString(DATADIR) + "/Kvantum", lightName))
+@@ -975,7 +1039,7 @@
+               if (QFile::exists(temp))
+               {
+                 themeRndr_ = new QSvgRenderer();
+-                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+               }
+             }
+ 
+@@ -990,7 +1054,7 @@
+                 if (QFile::exists(temp))
+                 {
+                   themeRndr_ = new QSvgRenderer();
+-                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+                 }
+               }
+ 
+@@ -1007,7 +1071,7 @@
+                   if (QFile::exists(temp))
+                   {
+                     themeRndr_ = new QSvgRenderer();
+-                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+                   }
+                 }
+               }
+@@ -1024,7 +1088,7 @@
+             if (QFile::exists(temp))
+             {
+               themeRndr_ = new QSvgRenderer();
+-              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+             }
+             else if (isThemeDir(QString(DATADIR) + "/Kvantum", lightName))
+             {
+@@ -1033,7 +1097,7 @@
+               if (QFile::exists(temp))
+               {
+                 themeRndr_ = new QSvgRenderer();
+-                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+               }
+             }
+ 
+@@ -1048,7 +1112,7 @@
+                 if (QFile::exists(temp))
+                 {
+                   themeRndr_ = new QSvgRenderer();
+-                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+                 }
+               }
+ 
+@@ -1065,7 +1129,7 @@
+                   if (QFile::exists(temp))
+                   {
+                     themeRndr_ = new QSvgRenderer();
+-                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
++                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus, &themeSvgData_);
+                   }
+                 }
+               }
+@@ -2101,6 +2165,7 @@
+                           QPainter *painter,
+                           const QWidget *widget) const
+ {
++  RenderPaletteScope paletteScope(renderPalette_, option ? &option->palette : nullptr);
+   int x,y,h,w;
+   option->rect.getRect(&x,&y,&w,&h);
+ 
+@@ -6042,6 +6107,7 @@
+                         QPainter *painter,
+                         const QWidget *widget) const
+ {
++  RenderPaletteScope paletteScope(renderPalette_, option ? &option->palette : nullptr);
+   int x,y,h,w;
+   option->rect.getRect(&x,&y,&w,&h);
+ 
+@@ -11311,6 +11377,7 @@
+                                QPainter *painter,
+                                const QWidget *widget) const
+ {
++  RenderPaletteScope paletteScope(renderPalette_, option ? &option->palette : nullptr);
+   int x,y,h,w;
+   option->rect.getRect(&x,&y,&w,&h);
+ 
+--- a/style/rendering.cpp
++++ b/style/rendering.cpp
+@@ -79,6 +79,17 @@
+   }
+   if (!renderer) return false;
+ 
++  QString paletteRendererKey;
++  if (renderer == themeRndr_ && renderPalette_ && !themeSvgData_.isEmpty())
++  {
++    const QColor accent = renderPalette_->color(QPalette::Active, QPalette::Highlight);
++    if (accent.isValid())
++    {
++      paletteRendererKey = accent.name(QColor::HexRgb);
++      renderer = themeRendererForPalette(*renderPalette_);
++    }
++  }
++
+   qreal pixelRatio = painter->device() ? painter->device()->devicePixelRatioF()
+                                        : qApp->devicePixelRatio();
+   pixelRatio = qMax(pixelRatio, static_cast<qreal>(1));
+@@ -120,9 +131,10 @@
+ 
+     int width = hsize > 0 ? hsize : bounds.width();
+     int height = vsize > 0 ? vsize : bounds.height();
+-    QString str = QString("%1-%2-%3").arg(_element)
+-                                     .arg(QString().setNum(width))
+-                                     .arg(QString().setNum(height));
++    QString str = QString("%1-%2-%3-%4").arg(_element)
++                                        .arg(QString().setNum(width))
++                                        .arg(QString().setNum(height))
++                                        .arg(paletteRendererKey);
+     QPixmap pixmap;
+     if (!QPixmapCache::find(str, &pixmap))
+     {
+@@ -181,6 +193,9 @@
+   else
+     return;
+ 
++  if (renderer == themeRndr_ && renderPalette_ && !themeSvgData_.isEmpty())
++    renderer = themeRendererForPalette(*renderPalette_);
++
+   int thickness = 1;
+   int len = pixelMetric(PM_SliderLength);
+   int x = ticksRect.x();

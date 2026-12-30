@@ -1,0 +1,408 @@
+--- a/style/Kvantum.cpp
++++ b/style/Kvantum.cpp
+@@ -18,10 +18,13 @@
+ #include "Kvantum.h"
+ 
+ #include <QDir>
++#include <QFile>
+ #include <QPainter>
+ #include <QPainterPath>
+ #include <QSettings>
++#include <QRegularExpression>
+ #include <QTimer>
++#include <QTextStream>
+ #include <QSvgRenderer>
+ #include <QApplication>
+ #include <QToolBar>
+@@ -73,6 +76,177 @@
+ namespace Kvantum
+ {
+ 
++static inline qreal luminance(const QColor &col);
++
++/* Read the effective KDE accent and semantic palette colors from kdeglobals.
++   Kvantum normally replaces QApplication's palette with the theme palette;
++   Frost opts in to inheriting these roles while keeping its own surfaces. */
++static qreal colorContrast(const QColor &first, const QColor &second)
++{
++  const qreal high = qMax(luminance(first), luminance(second));
++  const qreal low = qMin(luminance(first), luminance(second));
++  return (high + 0.05) / (low + 0.05);
++}
++
++static QColor kdeColor(const QVariant &value)
++{
++  const QString text = value.toString().trimmed();
++  if (text.isEmpty() || text.compare(QLatin1String("transparent"), Qt::CaseInsensitive) == 0)
++    return QColor();
++  QColor color(text);
++  if (color.isValid())
++    return color;
++  const QStringList channels = text.split(QLatin1Char(','), Qt::SkipEmptyParts);
++  if (channels.size() == 3)
++  {
++    bool rOk = false, gOk = false, bOk = false;
++    const int r = channels.at(0).trimmed().toInt(&rOk);
++    const int g = channels.at(1).trimmed().toInt(&gOk);
++    const int b = channels.at(2).trimmed().toInt(&bOk);
++    if (rOk && gOk && bOk)
++      return QColor(r, g, b);
++  }
++  return QColor();
++}
++
++static QString kdeConfigValue(const QString &path,
++                              const QString &group,
++                              const QString &key)
++{
++  QFile file(path);
++  if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
++    return QString();
++  QTextStream stream(&file);
++  bool inGroup = false;
++  while (!stream.atEnd())
++  {
++    const QString line = stream.readLine().trimmed();
++    if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']')))
++    {
++      inGroup = line.mid(1, line.size() - 2) == group;
++      continue;
++    }
++    if (inGroup && line.startsWith(key + QLatin1Char('=')))
++      return line.mid(key.size() + 1).trimmed();
++  }
++  return QString();
++}
++
++static QColor kdePaletteColor(const QString &configHome,
++                              const QString &group,
++                              const QString &key)
++{
++  const QString path = QStringLiteral("%1/kdeglobals").arg(configHome);
++  if (!QFile::exists(path))
++    return QColor();
++  QColor color = kdeColor(kdeConfigValue(path, group, key));
++  if (color.isValid())
++    return color;
++
++  const QString scheme = kdeConfigValue(path, QLatin1String("General"),
++                                        QLatin1String("ColorScheme"));
++  if (scheme.isEmpty())
++    return QColor();
++  const QString schemePath = QStandardPaths::locate(
++      QStandardPaths::GenericDataLocation,
++      QStringLiteral("color-schemes/%1.colors").arg(scheme));
++  if (schemePath.isEmpty())
++    return QColor();
++  return kdeColor(kdeConfigValue(schemePath, group, key));
++}
++
++static QColor kdeExplicitAccent(const QString &configHome)
++{
++  const QString path = QStringLiteral("%1/kdeglobals").arg(configHome);
++  const QString wallpaperAccent = kdeConfigValue(path, QLatin1String("General"),
++                                                  QLatin1String("accentColorFromWallpaper"));
++  if (wallpaperAccent.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0
++      || wallpaperAccent == QLatin1String("1"))
++    return QColor(); // use the effective palette values generated from wallpaper colors
++  return kdeColor(kdeConfigValue(path, QLatin1String("General"),
++                                 QLatin1String("AccentColor")));
++}
++
++static QColor frostAccent(const QString &configHome)
++{
++  const QColor explicitAccent = kdeExplicitAccent(configHome);
++  if (explicitAccent.isValid())
++    return explicitAccent;
++  QColor color = kdePaletteColor(configHome, QLatin1String("Colors:Selection"),
++                                 QLatin1String("BackgroundNormal"));
++  if (!color.isValid())
++    color = kdePaletteColor(configHome, QLatin1String("Colors:Window"),
++                            QLatin1String("DecorationFocus"));
++  return color;
++}
++
++static QColor frostFocusColor(const QString &configHome)
++{
++  const QColor explicitAccent = kdeExplicitAccent(configHome);
++  if (explicitAccent.isValid())
++    return explicitAccent;
++  return kdePaletteColor(configHome, QLatin1String("Colors:Window"),
++                         QLatin1String("DecorationFocus"));
++}
++
++static QColor recolorFrostAccent(const QColor &source,
++                                 const QColor &accent,
++                                 const QColor &focus)
++{
++  if (source == QColor(0, 119, 122) && focus.isValid())
++    return focus;
++  const qreal hue = source.hueF();
++  if (hue < 0.0 || (hue < 0.45 || hue > 0.56) || !accent.isValid())
++    return source;
++  if (source == QColor(16, 200, 200))
++  {
++    QColor result = accent;
++    result.setAlpha(source.alpha());
++    return result;
++  }
++  float sourceHue = 0.0f, sourceSaturation = 0.0f, sourceLightness = 0.0f, sourceAlpha = 1.0f;
++  float baseHue = 0.0f, baseSaturation = 0.0f, baseLightness = 0.0f, baseAlpha = 1.0f;
++  float accentHue = 0.0f, accentSaturation = 0.0f, accentLightness = 0.0f, accentAlpha = 1.0f;
++  source.getHslF(&sourceHue, &sourceSaturation, &sourceLightness, &sourceAlpha);
++  QColor(16, 200, 200).getHslF(&baseHue, &baseSaturation, &baseLightness, &baseAlpha);
++  accent.getHslF(&accentHue, &accentSaturation, &accentLightness, &accentAlpha);
++  const qreal lightness = qBound(0.0, accentLightness + sourceLightness - baseLightness, 1.0);
++  const qreal saturation = qBound(0.0, sourceSaturation * accentSaturation / baseSaturation, 1.0);
++  return QColor::fromHslF(accentHue < 0.0 ? 0.0 : accentHue,
++                          accentHue < 0.0 ? 0.0 : saturation,
++                          lightness,
++                          sourceAlpha);
++}
++
++static bool loadThemeSvg(QSvgRenderer *renderer,
++                         const QString &path,
++                         const bool frostTheme,
++                         const QColor &accent,
++                         const QColor &focus)
++{
++  if (!frostTheme || !accent.isValid())
++    return renderer->load(path);
++  QFile file(path);
++  if (!file.open(QIODevice::ReadOnly))
++    return renderer->load(path);
++  QByteArray svg = file.readAll();
++  static const QRegularExpression colorPattern(QLatin1String("#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?"));
++  QRegularExpressionMatchIterator matches = colorPattern.globalMatch(QString::fromUtf8(svg));
++  QList<QPair<QString, QString>> replacements;
++  while (matches.hasNext())
++  {
++    const QRegularExpressionMatch match = matches.next();
++    const QString sourceText = match.captured();
++    const QColor source(sourceText);
++    const QColor replacement = recolorFrostAccent(source, accent, focus);
++    if (replacement.isValid() && replacement != source)
++      replacements.append(qMakePair(sourceText, replacement.name(QColor::HexRgb)));
++  }
++  for (const auto &replacement : replacements)
++    svg.replace(replacement.first.toLatin1(), replacement.second.toLatin1());
++  return renderer->load(svg);
++}
++
+ // Taken from https://www.w3.org/TR/WCAG20/.
+ // It isn't related to HSL lightness.
+ static inline qreal luminance(const QColor &col)
+@@ -152,60 +326,25 @@
+ static bool kdeSchemePrefersDark(const QString &configHome, bool fallback)
+ {
+   const QString kdeGlobals = QStringLiteral("%1/kdeglobals").arg(configHome);
+-  if (!QFile::exists(kdeGlobals)) return fallback;
+-
+-  QSettings kdeSettings(kdeGlobals, QSettings::NativeFormat);
+-  kdeSettings.beginGroup(KL1("General"));
+-  QString schemeName = kdeSettings.value(KL1("ColorScheme")).toString();
+-  kdeSettings.endGroup();
+-  if (schemeName.isEmpty())
+-    schemeName = kdeSettings.value(KL1("ColorScheme")).toString();
+-
+-  QVariant backgroundValue;
++  const QString schemeName = kdeConfigValue(kdeGlobals, QLatin1String("General"),
++                                             QLatin1String("ColorScheme"));
++  QColor windowColor;
+   if (!schemeName.isEmpty())
+   {
+     const QString schemePath = QStandardPaths::locate(
+         QStandardPaths::GenericDataLocation,
+         QStringLiteral("color-schemes/%1.colors").arg(schemeName));
+     if (!schemePath.isEmpty())
+-    {
+-      QSettings schemeSettings(schemePath, QSettings::IniFormat);
+-      schemeSettings.beginGroup(KL1("Colors:Window"));
+-      backgroundValue = schemeSettings.value(KL1("BackgroundNormal"));
+-      schemeSettings.endGroup();
+-    }
++      windowColor = kdeColor(kdeConfigValue(schemePath,
++          QLatin1String("Colors:Window"), QLatin1String("BackgroundNormal")));
+   }
+-
+-  const auto colorFromValue = [](const QVariant &value) {
+-    QStringList channels = value.toStringList();
+-    if (channels.size() != 3)
+-      channels = value.toString().split(QLatin1Char(','), Qt::SkipEmptyParts);
+-    if (channels.size() == 3)
+-    {
+-      bool redOk = false;
+-      bool greenOk = false;
+-      bool blueOk = false;
+-      const int red = channels.at(0).toInt(&redOk);
+-      const int green = channels.at(1).toInt(&greenOk);
+-      const int blue = channels.at(2).toInt(&blueOk);
+-      if (redOk && greenOk && blueOk)
+-        return QColor(red, green, blue);
+-    }
+-    return QColor(value.toString());
+-  };
+-
+-  QColor windowColor = colorFromValue(backgroundValue);
+   if (!windowColor.isValid())
+-  {
+-    kdeSettings.beginGroup(KL1("Colors:Window"));
+-    windowColor = colorFromValue(kdeSettings.value(KL1("BackgroundNormal")));
+-    kdeSettings.endGroup();
+-  }
++    windowColor = kdeColor(kdeConfigValue(kdeGlobals,
++        QLatin1String("Colors:Window"), QLatin1String("BackgroundNormal")));
+   if (windowColor.isValid())
+     return luminance(windowColor) < 0.35;
+-
+-  if (schemeName.contains(KL1("dark"), Qt::CaseInsensitive)) return true;
+-  if (schemeName.contains(KL1("light"), Qt::CaseInsensitive)) return false;
++  if (schemeName.contains(QLatin1String("dark"), Qt::CaseInsensitive)) return true;
++  if (schemeName.contains(QLatin1String("light"), Qt::CaseInsensitive)) return false;
+   return fallback;
+ }
+ 
+@@ -340,6 +479,41 @@
+   tspec_ = settings_->getThemeSpec();
+   hspec_ = settings_->getHacksSpec();
+   cspec_ = settings_->getColorSpec();
++  if (theme == QLatin1String("Frost") || theme == QLatin1String("FrostLight")
++      || theme == QLatin1String("FrostDark"))
++  {
++    QColor accent = frostAccent(xdg_config_home);
++    if (accent.isValid())
++    {
++      QColor selection = kdeExplicitAccent(xdg_config_home);
++      if (!selection.isValid())
++        selection = kdePaletteColor(xdg_config_home,
++            QLatin1String("Colors:Selection"), QLatin1String("BackgroundNormal"));
++      if (!selection.isValid()) selection = accent;
++      QColor selectedText = kdePaletteColor(xdg_config_home,
++          QLatin1String("Colors:Selection"), QLatin1String("ForegroundNormal"));
++      if (!selectedText.isValid() || colorContrast(selection, selectedText) < 4.5)
++      {
++        const QColor darkText(17, 19, 24);
++        const QColor lightText(245, 246, 248);
++        selectedText = colorContrast(selection, darkText) >= colorContrast(selection, lightText)
++            ? darkText : lightText;
++      }
++      const QColor link = kdePaletteColor(xdg_config_home,
++          QLatin1String("Colors:Window"), QLatin1String("ForegroundLink"));
++      const QColor visited = kdePaletteColor(xdg_config_home,
++          QLatin1String("Colors:Window"), QLatin1String("ForegroundVisited"));
++      QColor activeHighlight = selection;
++      activeHighlight.setAlpha(getFromRGBA(cspec_.highlightColor).alpha());
++      QColor inactiveHighlight = selection;
++      inactiveHighlight.setAlpha(getFromRGBA(cspec_.inactiveHighlightColor).alpha());
++      cspec_.highlightColor = getName(activeHighlight);
++      cspec_.inactiveHighlightColor = getName(inactiveHighlight);
++      cspec_.highlightTextColor = getName(selectedText);
++      if (link.isValid()) cspec_.linkColor = getName(link);
++      if (visited.isValid()) cspec_.linkVisitedColor = getName(visited);
++    }
++  }
+ 
+   if (tspec_.respect_DE)
+   {
+@@ -576,6 +750,11 @@
+ 
+ void Style::setTheme(const QString &baseThemeName, bool useDark)
+ {
++  const bool frostTheme = (baseThemeName == QLatin1String("Frost")
++                           || baseThemeName == QLatin1String("FrostLight")
++                           || baseThemeName == QLatin1String("FrostDark"));
++  const QColor accent = frostTheme ? frostAccent(xdg_config_home) : QColor();
++  const QColor focus = frostTheme ? frostFocusColor(xdg_config_home) : QColor();
+   if (themeSettings_)
+   {
+     delete themeSettings_;
+@@ -707,7 +886,7 @@
+         if (!userSvg.isEmpty())
+         {
+           themeRndr_ = new QSvgRenderer();
+-          themeRndr_->load(userSvg);
++          loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus);
+         }
+         if (themeSettings_ || themeRndr_)
+         {
+@@ -773,7 +952,7 @@
+       if (!userSvg.isEmpty())
+       { // user theme
+         themeRndr_ = new QSvgRenderer();
+-        themeRndr_->load(userSvg);
++        loadThemeSvg(themeRndr_, userSvg, frostTheme, accent, focus);
+       }
+       else
+       {
+@@ -786,7 +965,7 @@
+             if (QFile::exists(temp))
+             {
+               themeRndr_ = new QSvgRenderer();
+-              themeRndr_->load(temp);
++              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+             }
+             else if (!isThemeDir(QString(DATADIR) + "/Kvantum", themeName) // config shouldn't be found
+                      && isThemeDir(QString(DATADIR) + "/Kvantum", lightName))
+@@ -796,7 +975,7 @@
+               if (QFile::exists(temp))
+               {
+                 themeRndr_ = new QSvgRenderer();
+-                themeRndr_->load(temp);
++                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+               }
+             }
+ 
+@@ -811,7 +990,7 @@
+                 if (QFile::exists(temp))
+                 {
+                   themeRndr_ = new QSvgRenderer();
+-                  themeRndr_->load(temp);
++                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+                 }
+               }
+ 
+@@ -828,7 +1007,7 @@
+                   if (QFile::exists(temp))
+                   {
+                     themeRndr_ = new QSvgRenderer();
+-                    themeRndr_->load(temp);
++                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+                   }
+                 }
+               }
+@@ -845,7 +1024,7 @@
+             if (QFile::exists(temp))
+             {
+               themeRndr_ = new QSvgRenderer();
+-              themeRndr_->load(temp);
++              loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+             }
+             else if (isThemeDir(QString(DATADIR) + "/Kvantum", lightName))
+             {
+@@ -854,7 +1033,7 @@
+               if (QFile::exists(temp))
+               {
+                 themeRndr_ = new QSvgRenderer();
+-                themeRndr_->load(temp);
++                loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+               }
+             }
+ 
+@@ -869,7 +1048,7 @@
+                 if (QFile::exists(temp))
+                 {
+                   themeRndr_ = new QSvgRenderer();
+-                  themeRndr_->load(temp);
++                  loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+                 }
+               }
+ 
+@@ -886,7 +1065,7 @@
+                   if (QFile::exists(temp))
+                   {
+                     themeRndr_ = new QSvgRenderer();
+-                    themeRndr_->load(temp);
++                    loadThemeSvg(themeRndr_, temp, frostTheme, accent, focus);
+                   }
+                 }
+               }
