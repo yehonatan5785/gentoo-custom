@@ -54,23 +54,22 @@ A customised version of KDE Konsole with an optional **experimental tabs-in-titl
 
 Features include:
 
-- A compact 32 px frameless titlebar integrating terminal tabs and window controls.
-- Native Qt/Kvantum tab styling, including active-tab outlines and theme-aware hover effects.
-- Compact tab widths with a dropdown for navigating large numbers of terminal tabs.
-- Native tab dragging and reordering integrated with Konsole's existing tab-management mechanisms.
-- Detachment of tabs into independent windows and transfer between windows within the same Konsole process, including drops into empty titlebar space.
-- Preservation of existing terminal sessions during supported tab transfers.
-- Support for Konsole's existing menu actions and keyboard shortcuts.
-- A menu bar that appears below the custom titlebar when enabled.
-- Integration with the active terminal's background rendering.
-- Support for left-hand, right-hand and split window-button layouts.
-- Preservation of the user's normal titlebar and toolbar preferences when switching modes.
+- Dolphin-matched 40 px titlebar, 7 px upper tab spacing and 33 px visible tab height.
+- Borderless rounded active tabs that connect to the terminal surface, with transparent inactive tabs and profile-derived surface shading.
+- Tab labels, close controls and overflow controls that maintain contrast from the active Konsole terminal profile, independently of the KDE colour scheme.
+- Compact tabs, overflow handling and animated reordering adapted to Konsole's existing session-backed tab model.
+- Tab detachment and cross-window transfers while preserving terminal sessions.
+- A menu bar that shares the active terminal profile surface when shown in experimental titlebar mode.
+- Profile-aware support for terminal colours, background images, opacity and blur; opaque profiles remain opaque.
+- Decoration-aware caption controls for Frost Aurorae, Breeze and Oxygen, with left/right placement and native button metrics.
+- Rounded corners and profile-controlled blur without competing blur requests when the optional enhanced Kvantum capability is present.
+- The traditional Konsole titlebar and toolbar when experimental titlebar mode is disabled.
 
-The feature can be enabled under **Configure Konsole → General → Window** using **Use experimental tabs in titlebar**.
+The feature is disabled by default. Enable it under **Configure Konsole → General → Window** using **Use experimental tabs in titlebar**. Restart Konsole after changing its KDE style, colour scheme or window decoration. Switching terminal profiles updates the titlebar without restarting.
 
-**Compatibility:** The experimental feature is disabled by default. Standard Konsole behaviour is retained unless the option is enabled. The implementation was developed for Konsole 26.12.0 and KDE Plasma 6.
+**Theme compatibility:** Breeze and Oxygen work without Frost or Kvantum. The optional `kvantum` USE flag selects enhanced Kvantum for application-managed rounded blur regions when Kvantum is in use. The optional `frost` USE flag activates Frost locally for Konsole and pulls in Frost's Kvantum dependency. Neither flag changes global KDE settings. With `frost` enabled, launch `FROST_KVANTUM_THEME=system konsole` to opt out for that process.
 
-Native tab dragging and dropping, including transfers into empty titlebar space, have been tested under KDE Plasma Wayland. The interface remains experimental and may require further testing with different themes, terminal profiles and window-management configurations.
+The implementation targets Konsole 26.12.0 and KDE Plasma 6. Tab dragging, reordering, overflow and cross-window transfer were tested under KDE Plasma Wayland. See [`kde-apps/konsole/README.md`](kde-apps/konsole/README.md) for USE flags and installation details.
 
 ## KDE theming
 
@@ -220,6 +219,8 @@ Enable **Use experimental tabs in titlebar**.
 
 The experimental interface is disabled by default. Disabling it restores Konsole's traditional window layout.
 
+The `frost` and `kvantum` USE flags are optional and default off. Breeze and Oxygen users can leave both disabled. For Frost activation or enhanced application-managed blur, see [`kde-apps/konsole/README.md`](kde-apps/konsole/README.md).
+
 ## Install the Frost theme
 
 Check the available version:
@@ -253,6 +254,8 @@ sudo emerge -av x11-themes/qogir-icon-theme::gentoo-custom
 The Dolphin ebuild declares `frost` and `kvantum` without `+` prefixes, so both are default-off. The `frost` flag selects Frost locally and depends on `frost-theme[kvantum]`, which brings in Frost's Kvantum assets and enhanced Kvantum even while Dolphin's separate `kvantum` flag is off. The `kvantum` flag alone enables application-managed blur for supported translucent Kvantum themes without installing Frost or selecting it. With both flags enabled, both features are available; with neither, Dolphin has no Frost or Kvantum dependency.
 
 The Frost package's `kvantum` flag is default-off. Kvantum's `blur-owner` flag is default-on, while `frost-theme` and `kde` are default-off. The dependency constraints enable the required flags when either Dolphin or Frost requests them. Qogir has no USE flags.
+
+Konsole's `frost` and `kvantum` flags are also default-off. `frost` depends on `frost-theme[kvantum]` and applies process-local Frost selection; that Frost dependency brings in enhanced Kvantum. `kvantum` alone adds the enhanced Kvantum dependency without installing Frost. With both disabled, Konsole has no Frost or Kvantum dependency.
 
 For a targeted install with Frost activated in Dolphin, persist these package-specific, version-independent settings in `/etc/portage/package.use/gentoo-custom-frost`:
 
