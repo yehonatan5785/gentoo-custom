@@ -40,6 +40,7 @@ DEPEND="
 	>=kde-frameworks/kparts-${KFMIN}:6
 	>=kde-frameworks/kpty-${KFMIN}:6
 	>=kde-frameworks/kservice-${KFMIN}:6
+	>=kde-frameworks/ksvg-${KFMIN}:6
 	>=kde-frameworks/ktextwidgets-${KFMIN}:6
 	>=kde-frameworks/kwidgetsaddons-${KFMIN}:6
 	>=kde-frameworks/kwindowsystem-${KFMIN}:6[wayland,X?]
@@ -55,6 +56,7 @@ RDEPEND="${DEPEND}
 PATCHES=(
 	"${FILESDIR}/konsole-tabs-in-titlebar-26.12.patch"
 	"${FILESDIR}/konsole-titlebar-tests-26.12.patch"
+	"${FILESDIR}/konsole-caption-rendering-26.12.patch"
 )
 
 src_prepare() {
