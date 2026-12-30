@@ -1,0 +1,208 @@
+diff -r -N -U 0 a/src/autotests/CMakeLists.txt tests/src/autotests/CMakeLists.txt
+--- a/src/autotests/CMakeLists.txt	2026-12-03 17:04:10.000000000 +0000
++++ tests/src/autotests/CMakeLists.txt	2026-12-29 09:21:27.903804088 +0000
+@@ -91,0 +92,5 @@
++
++ecm_add_test(
++    TitleBarForegroundTest.cpp
++    LINK_LIBRARIES Qt::Test Qt::Widgets
++)
+diff -r -N -U 0 a/src/autotests/TerminalDisplayAccessibleTest.cpp tests/src/autotests/TerminalDisplayAccessibleTest.cpp
+--- a/src/autotests/TerminalDisplayAccessibleTest.cpp	2026-12-03 17:04:10.000000000 +0000
++++ tests/src/autotests/TerminalDisplayAccessibleTest.cpp	2026-12-29 08:44:24.209389902 +0000
+@@ -14,0 +15 @@
++#include <QImage>
+@@ -16,0 +18 @@
++#include <QPainter>
+@@ -22,0 +25 @@
++#include "../terminalDisplay/TerminalColor.h"
+@@ -25 +27,0 @@
+-#include "../Emulation.h"
+@@ -26,0 +29 @@
++#include "../Emulation.h"
+@@ -58,2 +61,2 @@
+-        // Apply a default color scheme wallpaper to prevent null pointer crashes
+-        // in TerminalDisplay::setScreenWindow when accessing _wallpaper->isAnimated().
++        // Existing accessibility fixture uses a non-null empty wallpaper so
++        // screen/session behavior remains independent of the null-wallpaper test.
+@@ -173,0 +177,15 @@
++}
++
++void TerminalDisplayAccessibleTest::testTitleBarBackgroundWithoutWallpaper()
++{
++    TerminalDisplay display(nullptr);
++    QVERIFY(display.wallpaper().data() == nullptr);
++
++    QImage surface(QSize(24, 12), QImage::Format_ARGB32_Premultiplied);
++    surface.fill(Qt::transparent);
++    {
++        QPainter painter(&surface);
++        display.drawTitleBarBackground(painter, surface.rect());
++    }
++
++    QCOMPARE(surface.pixelColor(4, 4), display.terminalColor()->backgroundColor());
+diff -r -N -U 0 a/src/autotests/TerminalDisplayAccessibleTest.h tests/src/autotests/TerminalDisplayAccessibleTest.h
+--- a/src/autotests/TerminalDisplayAccessibleTest.h	2026-12-03 17:04:10.000000000 +0000
++++ tests/src/autotests/TerminalDisplayAccessibleTest.h	2026-12-29 08:29:46.703111261 +0000
+@@ -24,0 +25,3 @@
++    // The titlebar may paint before applyProfile assigns a wallpaper.
++    void testTitleBarBackgroundWithoutWallpaper();
++
+diff -r -N -U 0 a/src/autotests/TitleBarForegroundTest.cpp tests/src/autotests/TitleBarForegroundTest.cpp
+--- a/src/autotests/TitleBarForegroundTest.cpp	1970-01-01 01:00:00.000000000 +0100
++++ tests/src/autotests/TitleBarForegroundTest.cpp	2026-12-29 23:40:03.341393965 +0000
+@@ -0,0 +1,123 @@
++/*
++    SPDX-FileCopyrightText: 2026 KDE Contributors
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++
++#include "../widgets/TitleBarForeground.h"
++#include "../widgets/TitleBarTabStyle.h"
++
++#include <QAbstractButton>
++#include <QImage>
++#include <QPainter>
++#include <QTabBar>
++#include <QTest>
++
++using namespace Konsole;
++
++namespace
++{
++struct PaintedTabs {
++    QImage pixels;
++    QRect activeLabelRect;
++    QRect inactiveLabelRect;
++    QRect activeCloseRect;
++};
++
++PaintedTabs paintTabWithForeground(const QColor &foreground)
++{
++    QTabBar tabs;
++    tabs.setTabsClosable(true);
++    tabs.setDocumentMode(true);
++    tabs.setAttribute(Qt::WA_NoSystemBackground);
++    tabs.setAutoFillBackground(false);
++    tabs.addTab(QStringLiteral("Active profile"));
++    tabs.addTab(QStringLiteral("Inactive profile"));
++    tabs.setCurrentIndex(0);
++    tabs.resize(520, 40);
++
++    auto *style = new ProfileAwareTitleBarTabStyle([foreground] {
++        return foreground;
++    });
++    style->setParent(&tabs);
++    tabs.setStyle(style);
++    for (int index = 0; index < tabs.count(); ++index) {
++        tabs.setTabTextColor(index, foreground);
++        if (QWidget *closeButton = tabs.tabButton(index, QTabBar::RightSide)) {
++            closeButton->setStyle(style);
++        }
++    }
++
++    tabs.ensurePolished();
++    QImage rendered(tabs.size(), QImage::Format_ARGB32_Premultiplied);
++    const QColor surface = foreground == QColor(Qt::black) ? QColor(Qt::white) : QColor(Qt::black);
++    rendered.fill(surface);
++    QPainter painter(&rendered);
++    tabs.render(&painter);
++    painter.end();
++    const QRect activeRect = tabs.tabRect(0);
++    const QRect inactiveRect = tabs.tabRect(1);
++    const QRect closeRect = tabs.tabButton(0, QTabBar::RightSide)
++        ? tabs.tabButton(0, QTabBar::RightSide)->geometry()
++        : QRect();
++    const auto textRect = [](const QRect &tab, const QRect &close) {
++        QRect result = tab.adjusted(8, 2, -8, -2);
++        if (!close.isEmpty()) {
++            result.setRight(qMin(result.right(), close.left() - 3));
++        }
++        return result;
++    };
++    return {rendered,
++            textRect(activeRect, closeRect),
++            textRect(inactiveRect, QRect()),
++            closeRect};
++}
++
++int contrastingPixelCount(const QImage &image, const QRect &rect, bool expectDark)
++{
++    int count = 0;
++    const QRect clipped = rect.intersected(image.rect());
++    for (int y = clipped.top(); y <= clipped.bottom(); ++y) {
++        for (int x = clipped.left(); x <= clipped.right(); ++x) {
++            const QColor pixel = image.pixelColor(x, y);
++            const int luminance = qGray(pixel.rgb());
++            if ((expectDark && luminance < 110) || (!expectDark && luminance > 145)) {
++                ++count;
++            }
++        }
++    }
++    return count;
++}
++}
++
++class TitleBarForegroundTest : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void lightSurfaceUsesDarkForegroundAtPaintTime();
++    void darkSurfaceUsesLightForegroundAtPaintTime();
++};
++
++void TitleBarForegroundTest::lightSurfaceUsesDarkForegroundAtPaintTime()
++{
++    const QColor foreground = readableTitleBarForeground(QColor(Qt::white), {QColor(Qt::white), QColor(230, 230, 230)});
++    QCOMPARE(foreground, QColor(Qt::black));
++    const PaintedTabs painted = paintTabWithForeground(foreground);
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.activeLabelRect, true) > 4, "active tab label did not render dark pixels on the light profile surface");
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.inactiveLabelRect, true) > 4, "inactive tab label did not render dark pixels on the light profile surface");
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.activeCloseRect, true) > 4, "close indicator did not render dark pixels on the light profile surface");
++}
++
++void TitleBarForegroundTest::darkSurfaceUsesLightForegroundAtPaintTime()
++{
++    const QColor foreground = readableTitleBarForeground(QColor(Qt::black), {QColor(Qt::black), QColor(28, 28, 28)});
++    QCOMPARE(foreground, QColor(Qt::white));
++    const PaintedTabs painted = paintTabWithForeground(foreground);
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.activeLabelRect, false) > 4, "active tab label did not render light pixels on the dark profile surface");
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.inactiveLabelRect, false) > 4, "inactive tab label did not render light pixels on the dark profile surface");
++    QVERIFY2(contrastingPixelCount(painted.pixels, painted.activeCloseRect, false) > 4, "close indicator did not render light pixels on the dark profile surface");
++}
++
++QTEST_MAIN(TitleBarForegroundTest)
++
++#include "TitleBarForegroundTest.moc"
+diff -r -N -U 0 a/src/autotests/ViewManagerTest.cpp tests/src/autotests/ViewManagerTest.cpp
+--- a/src/autotests/ViewManagerTest.cpp	2026-12-03 17:04:10.000000000 +0000
++++ tests/src/autotests/ViewManagerTest.cpp	2026-12-28 10:25:33.740799265 +0000
+@@ -22,0 +23,2 @@
++#include <QPointer>
++
+@@ -151,0 +154,19 @@
++void ViewManagerTest::testDestroyTitleBarWindowWithSibling()
++{
++    const bool previousValue = KonsoleSettings::tabsInTitleBar();
++    KonsoleSettings::setTabsInTitleBar(true);
++
++    auto *closingWindow = new MainWindow();
++    auto *survivingWindow = new MainWindow();
++    QPointer<MainWindow> survivor(survivingWindow);
++    QVERIFY(closingWindow->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++    QVERIFY(survivingWindow->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++
++    delete closingWindow;
++
++    QVERIFY(survivor);
++    QVERIFY(survivor->findChild<QWidget *>(QStringLiteral("experimentalTitleBar")));
++    KonsoleSettings::setTabsInTitleBar(previousValue);
++    delete survivingWindow;
++}
++
+diff -r -N -U 0 a/src/autotests/ViewManagerTest.h tests/src/autotests/ViewManagerTest.h
+--- a/src/autotests/ViewManagerTest.h	2026-12-03 17:04:10.000000000 +0000
++++ tests/src/autotests/ViewManagerTest.h	2026-12-28 10:25:33.741007898 +0000
+@@ -23,0 +24 @@
++    void testDestroyTitleBarWindowWithSibling();

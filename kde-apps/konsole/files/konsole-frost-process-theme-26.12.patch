@@ -1,0 +1,58 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -20,0 +21 @@
++#include <QByteArray>
+@@ -42,0 +44,47 @@
++// The optional frost USE integration is an explicit per-process request.
++// Prepare Qt's style and Kvantum theme before QApplication initializes its
++// style, then restore the parent's environment before launching child apps.
++class ProcessLocalFrostStyle
++{
++public:
++    void prepare()
++    {
++        const QByteArray requestedTheme = qgetenv("FROST_KVANTUM_THEME");
++        if (requestedTheme.compare("system", Qt::CaseInsensitive) == 0) {
++            qunsetenv("FROST_KVANTUM_THEME");
++            return;
++        }
++        m_active = true;
++        m_theme = requestedTheme.isEmpty() ? QByteArray("Frost") : requestedTheme;
++        m_hadStyleOverride = qEnvironmentVariableIsSet("QT_STYLE_OVERRIDE");
++        m_previousStyleOverride = qgetenv("QT_STYLE_OVERRIDE");
++        qputenv("QT_STYLE_OVERRIDE", "kvantum");
++        if (requestedTheme.isEmpty()) {
++            qputenv("KVANTUM_THEME_DEFAULT", m_theme);
++        } else {
++            qputenv("KVANTUM_THEME_OVERRIDE", m_theme);
++        }
++    }
++
++    void restore() const
++    {
++        if (!m_active) {
++            return;
++        }
++        qunsetenv("FROST_KVANTUM_THEME");
++        qunsetenv("KVANTUM_THEME_OVERRIDE");
++        qunsetenv("KVANTUM_THEME_DEFAULT");
++        if (m_hadStyleOverride) {
++            qputenv("QT_STYLE_OVERRIDE", m_previousStyleOverride);
++        } else {
++            qunsetenv("QT_STYLE_OVERRIDE");
++        }
++    }
++
++private:
++    QByteArray m_theme;
++    QByteArray m_previousStyleOverride;
++    bool m_hadStyleOverride = false;
++    bool m_active = false;
++};
++
+@@ -155,0 +204,2 @@
++    ProcessLocalFrostStyle frostStyle;
++    frostStyle.prepare();
+@@ -164,0 +215,2 @@
++
++    frostStyle.restore();

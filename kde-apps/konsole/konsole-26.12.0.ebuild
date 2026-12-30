@@ -15,12 +15,13 @@ HOMEPAGE="https://apps.kde.org/konsole/ https://konsole.kde.org"
 LICENSE="GPL-2" # TODO: CHECK
 SLOT="6"
 KEYWORDS="~amd64 ~arm64 ~loong ~ppc64 ~riscv ~x86"
-IUSE="ssh X"
+IUSE="frost kvantum ssh X"
 
 DEPEND="
 	dev-libs/icu:=
 	>=dev-qt/qtbase-${QTMIN}:6[dbus,gui,network,widgets,xml]
 	>=dev-qt/qtmultimedia-${QTMIN}:6
+	>=dev-qt/qtsvg-${QTMIN}:6
 	>=kde-frameworks/kbookmarks-${KFMIN}:6
 	>=kde-frameworks/kconfig-${KFMIN}:6
 	>=kde-frameworks/kconfigwidgets-${KFMIN}:6
@@ -46,11 +47,22 @@ DEPEND="
 	x11-libs/libxkbcommon
 	ssh? ( >=net-libs/libssh-0.9.8:= )
 "
-RDEPEND="${DEPEND}"
+RDEPEND="${DEPEND}
+	frost? ( x11-themes/frost-theme[kvantum] )
+	kvantum? ( >=x11-themes/kvantum-1.1.9-r1[blur-owner,kde] )
+"
 
 PATCHES=(
 	"${FILESDIR}/konsole-tabs-in-titlebar-26.12.patch"
+	"${FILESDIR}/konsole-titlebar-tests-26.12.patch"
 )
+
+src_prepare() {
+	if use frost; then
+		PATCHES+=( "${FILESDIR}/konsole-frost-process-theme-26.12.patch" )
+	fi
+	ecm_src_prepare
+}
 
 src_configure() {
 	local mycmakeargs=(
