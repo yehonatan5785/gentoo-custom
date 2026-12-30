@@ -1,0 +1,1003 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ce84dec..309a992 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -92,6 +92,7 @@ find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
+     Codecs
+     GuiAddons
+     ColorScheme
++    Svg
+ )
+ 
+ find_package(KF6UserFeedback ${KF6_MIN_VERSION})
+diff --git a/src/BreezeCloseColors.h b/src/BreezeCloseColors.h
+new file mode 100644
+index 0000000..7548bfc
+--- /dev/null
++++ b/src/BreezeCloseColors.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <QColor>
++
++namespace BreezeCloseColors
++{
++// Breeze 6.8.4 has button animations disabled. Its settled close-button
++// states are warning.lighter() when active, warning unchanged when inactive,
++// and warning.darker() while pressed.
++inline QColor fill(const QColor &warning, bool active, bool pressed)
++{
++    if (pressed) {
++        return warning.darker();
++    }
++    return active ? warning.lighter() : warning;
++}
++}
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index d94a785..e2a223c 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -495,6 +495,7 @@ target_sources(dolphinstatic PRIVATE
+ target_link_libraries(dolphinstatic
+     dolphinprivate
+     KF6::CoreAddons
++    KF6::Svg
+     KF6::GuiAddons
+     KF6::KCMUtils
+     KF6::DBusAddons
+diff --git a/src/dolphincaptionbutton.cpp b/src/dolphincaptionbutton.cpp
+index b772764..64c7715 100644
+--- a/src/dolphincaptionbutton.cpp
++++ b/src/dolphincaptionbutton.cpp
+@@ -14,11 +14,11 @@
+ #include <KSharedConfig>
+ 
+ #include <QApplication>
++#include <QCursor>
+ #include <QDBusConnection>
+ #include <QDBusInterface>
+ #include <QDBusReply>
+ #include <QEvent>
+-#include <QFile>
+ #include <QFontMetrics>
+ #include <QLinearGradient>
+ #include <QIcon>
+@@ -30,11 +30,12 @@
+ #include <QPolygonF>
+ #include <QPixmap>
+ #include <QRadialGradient>
+-#include <QRegularExpression>
+ #include <limits>
+ #include <QStandardPaths>
++#include <QScreen>
+ #include <QStyle>
+-#include <QSvgRenderer>
++#include <KSvg/FrameSvg>
++#include "BreezeCloseColors.h"
+ 
+ namespace
+ {
+@@ -298,6 +299,54 @@ DecorationTheme selectedDecorationTheme()
+     return result;
+ }
+ 
++struct AuroraeButtonMetrics
++{
++    int width = 20;
++    int height = 20;
++    int marginTop = 5;
++    int spacing = 5;
++    int leadingInset = 5;
++    int trailingInset = 5;
++    bool buttonGroupHover = false;
++};
++
++AuroraeButtonMetrics auroraeButtonMetrics(const QString &theme, DolphinCaptionButton::Kind kind, bool maximized)
++{
++    const QString configPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                       QStringLiteral("aurorae/themes/%1/%1rc").arg(theme));
++    AuroraeButtonMetrics metrics;
++    int topEdge = maximized ? 0 : 5;
++    int buttonTopMargin = 0;
++    if (!configPath.isEmpty()) {
++        const KSharedConfig::Ptr themeConfig = KSharedConfig::openConfig(configPath);
++        const KConfigGroup layout(themeConfig, QStringLiteral("Layout"));
++        const QString widthKey = kind == DolphinCaptionButton::Kind::Close ? QStringLiteral("ButtonWidthClose")
++            : kind == DolphinCaptionButton::Kind::Minimize ? QStringLiteral("ButtonWidthMinimize")
++                                                           : QStringLiteral("ButtonWidthMaximizeRestore");
++        metrics.width = layout.readEntry(widthKey, layout.readEntry(QStringLiteral("ButtonWidth"), 20));
++        metrics.height = layout.readEntry(QStringLiteral("ButtonHeight"), 20);
++        topEdge = layout.readEntry(maximized ? QStringLiteral("TitleEdgeTopMaximized") : QStringLiteral("TitleEdgeTop"), maximized ? 0 : 5);
++        buttonTopMargin = layout.readEntry(maximized ? QStringLiteral("ButtonMarginTopMaximized") : QStringLiteral("ButtonMarginTop"), 0);
++        metrics.leadingInset = layout.readEntry(maximized ? QStringLiteral("TitleEdgeLeftMaximized") : QStringLiteral("TitleEdgeLeft"), maximized ? 0 : 5);
++        metrics.trailingInset = layout.readEntry(maximized ? QStringLiteral("TitleEdgeRightMaximized") : QStringLiteral("TitleEdgeRight"), maximized ? 0 : 5);
++        metrics.spacing = layout.readEntry(QStringLiteral("ButtonSpacing"), 5);
++        const KConfigGroup general(themeConfig, QStringLiteral("General"));
++        metrics.buttonGroupHover = general.readEntry(QStringLiteral("ButtonGroupHover"), false);
++    }
++    const KConfigGroup sizeGroup(KSharedConfig::openConfig(QStringLiteral("auroraerc")), theme);
++    const int buttonSize = sizeGroup.readEntry(QStringLiteral("ButtonSize"), 1);
++    const qreal buttonScale = 1.0 + 0.2 * (buttonSize - 1);
++    const QScreen *primaryScreen = QGuiApplication::primaryScreen();
++    const qreal dpiScale = primaryScreen ? primaryScreen->logicalDotsPerInchX() / 96.0 : 1.0;
++    metrics.width = qMax(1, qRound(qRound(metrics.width * dpiScale) * buttonScale));
++    metrics.height = qMax(1, qRound(qRound(metrics.height * dpiScale) * buttonScale));
++    metrics.marginTop = qRound(topEdge * dpiScale) + qRound(buttonTopMargin * dpiScale);
++    metrics.spacing = qRound(metrics.spacing * dpiScale);
++    metrics.leadingInset = qRound(metrics.leadingInset * dpiScale);
++    metrics.trailingInset = qRound(metrics.trailingInset * dpiScale);
++    return metrics;
++}
++
+ QString svgFileName(DolphinCaptionButton::Kind kind, bool maximized)
+ {
+     switch (kind) {
+@@ -311,6 +360,18 @@ QString svgFileName(DolphinCaptionButton::Kind kind, bool maximized)
+     return QString();
+ }
+ 
++QString locateAuroraeButtonAsset(const QString &theme, const QString &button)
++{
++    for (const QString &extension : {QStringLiteral("svg"), QStringLiteral("svgz")}) {
++        const QString relativePath = QStringLiteral("aurorae/themes/%1/%2.%3").arg(theme, button, extension);
++        const QString path = QStandardPaths::locate(QStandardPaths::GenericDataLocation, relativePath);
++        if (!path.isEmpty()) {
++            return path;
++        }
++    }
++    return {};
++}
++
+ qreal colorLuminance(const QColor &color)
+ {
+     const auto channel = [](qreal value) {
+@@ -335,197 +396,6 @@ QColor glyphOverSurface(const QColor &glyph, const QColor &surface, qreal opacit
+                             glyph.blueF() * alpha + surface.blueF() * (1.0 - alpha));
+ }
+ 
+-struct SvgGlyphInfo
+-{
+-    QColor color;
+-    qreal opacity = 1.0;
+-    bool safelyRecolorable = false;
+-    bool strongStateBackground = false;
+-};
+-
+-struct SvgStateBackground
+-{
+-    QColor color;
+-    qreal opacity = 1.0;
+-    bool safelyAdaptable = false;
+-};
+-
+-QRegularExpression auroraeGroupExpression(const QString &elementId)
+-{
+-    return QRegularExpression(QStringLiteral("<g\\b[^>]*\\bid=[\\\"']%1[\\\"'][^>]*>(.*?)</g>").arg(QRegularExpression::escape(elementId)),
+-                              QRegularExpression::DotMatchesEverythingOption);
+-}
+-
+-SvgGlyphInfo inspectSvgGlyph(const QByteArray &svgData, const QString &elementId)
+-{
+-    SvgGlyphInfo result;
+-    const QString svg = QString::fromUtf8(svgData);
+-    const auto group = auroraeGroupExpression(elementId).match(svg);
+-    if (!group.hasMatch()) {
+-        return result;
+-    }
+-
+-    const QString body = group.captured(1);
+-    const QRegularExpression shapeExpression(QStringLiteral("<(?:path|line|polyline|polygon|rect|circle|ellipse)\\b[^>]*>"));
+-    const QRegularExpression strokeExpression(QStringLiteral("(?:\\bstroke\\s*:\\s*|\\bstroke\\s*=\\s*[\\\"'])(#[0-9a-fA-F]{3,8})(?:[\\\"']|\\s*;|\\s*/?>)"));
+-    const QRegularExpression strokeOpacityExpression(QStringLiteral("(?:stroke-opacity\\s*:\\s*|stroke-opacity\\s*=\\s*[\\\"'])([0-9.]+)"));
+-    const QRegularExpression fillExpression(QStringLiteral("(?:\\bfill\\s*:\\s*|\\bfill\\s*=\\s*[\\\"'])([^;\\\"']+)"));
+-    const QRegularExpression fillOpacityExpression(QStringLiteral("(?:fill-opacity\\s*:\\s*|fill-opacity\\s*=\\s*[\\\"'])([0-9.]+)"));
+-
+-    QStringList colors;
+-    int strokedShapeCount = 0;
+-    qreal opacity = 1.0;
+-    auto shapeIterator = shapeExpression.globalMatch(body);
+-    while (shapeIterator.hasNext()) {
+-        const QString shape = shapeIterator.next().captured(0);
+-        const auto stroke = strokeExpression.match(shape);
+-        if (stroke.hasMatch()) {
+-            ++strokedShapeCount;
+-            const QString color = stroke.captured(1).toLower();
+-            if (!colors.contains(color)) {
+-                colors.push_back(color);
+-            }
+-            const auto strokeOpacity = strokeOpacityExpression.match(shape);
+-            if (strokeOpacity.hasMatch()) {
+-                opacity = qMin(opacity, strokeOpacity.captured(1).toDouble());
+-            }
+-        }
+-
+-        const auto fill = fillExpression.match(shape);
+-        if (fill.hasMatch() && fill.captured(1).trimmed() != QLatin1String("none")) {
+-            qreal fillOpacity = 1.0;
+-            const auto explicitOpacity = fillOpacityExpression.match(shape);
+-            if (explicitOpacity.hasMatch()) {
+-                fillOpacity = explicitOpacity.captured(1).toDouble();
+-            }
+-            // Leave glyphs designed for an opaque state background alone;
+-            // their selected Aurorae colour is already contrasted to it.
+-            result.strongStateBackground |= fillOpacity >= 0.75;
+-        }
+-    }
+-
+-    // Recolor only a single, monochrome stroked shape. This safely covers the
+-    // common Aurorae path-glyph form while avoiding edits to compound or
+-    // filled theme artwork.
+-    if (colors.size() == 1 && strokedShapeCount == 1) {
+-        result.color = QColor(colors.constFirst());
+-        result.opacity = qBound<qreal>(0.0, opacity, 1.0);
+-        result.safelyRecolorable = result.color.isValid();
+-    }
+-    return result;
+-}
+-
+-SvgStateBackground inspectFullButtonBackground(const QByteArray &svgData, const QString &elementId)
+-{
+-    SvgStateBackground result;
+-    const QString svg = QString::fromUtf8(svgData);
+-    const auto group = auroraeGroupExpression(elementId).match(svg);
+-    if (!group.hasMatch()) {
+-        return result;
+-    }
+-
+-    const QRegularExpression rectangleExpression(QStringLiteral("<rect\\b[^>]*>"));
+-    const QRegularExpression widthExpression(QStringLiteral("\\bwidth\\s*=\\s*[\\\"']46(?:\\.0)?[\\\"']"));
+-    const QRegularExpression heightExpression(QStringLiteral("\\bheight\\s*=\\s*[\\\"']32(?:\\.0)?[\\\"']"));
+-    const QRegularExpression fillExpression(QStringLiteral("(?:\\bfill\\s*:\\s*|\\bfill\\s*=\\s*[\\\"'])(#[0-9a-fA-F]{3,8})"));
+-    const QRegularExpression opacityExpression(QStringLiteral("(?:fill-opacity\\s*:\\s*|fill-opacity\\s*=\\s*[\\\"'])([0-9.]+)"));
+-    const QString body = group.captured(1);
+-    auto rectangles = rectangleExpression.globalMatch(body);
+-    while (rectangles.hasNext()) {
+-        const QString rectangle = rectangles.next().captured(0);
+-        if (!widthExpression.match(rectangle).hasMatch() || !heightExpression.match(rectangle).hasMatch()) {
+-            continue;
+-        }
+-        const auto fill = fillExpression.match(rectangle);
+-        if (!fill.hasMatch()) {
+-            continue;
+-        }
+-        const auto opacityMatch = opacityExpression.match(rectangle);
+-        result.color = QColor(fill.captured(1));
+-        result.opacity = opacityMatch.hasMatch() ? qBound<qreal>(0.0, opacityMatch.captured(1).toDouble(), 1.0) : 1.0;
+-        if (!result.color.isValid() || result.opacity <= 0.0) {
+-            continue;
+-        }
+-        result.safelyAdaptable = result.color.isValid();
+-        return result;
+-    }
+-    return result;
+-}
+-
+-QByteArray recolorSvgGlyph(const QByteArray &svgData, const QString &elementId, const QColor &color)
+-{
+-    QString svg = QString::fromUtf8(svgData);
+-    const auto group = auroraeGroupExpression(elementId).match(svg);
+-    if (!group.hasMatch()) {
+-        return {};
+-    }
+-    QString target = group.captured(0);
+-    const QString rgb = color.name(QColor::HexRgb);
+-    target.replace(QRegularExpression(QStringLiteral("(\\bstroke\\s*:\\s*)#[0-9a-fA-F]{3,8}")), QStringLiteral("\\1%1").arg(rgb));
+-    target.replace(QRegularExpression(QStringLiteral("(\\bstroke\\s*=\\s*[\\\"'])#[0-9a-fA-F]{3,8}([\\\"'])")), QStringLiteral("\\1%1\\2").arg(rgb));
+-    svg.replace(group.capturedStart(), group.capturedLength(), target);
+-    return svg.toUtf8();
+-}
+-
+-QByteArray adaptSvgHoverBackground(const QByteArray &svgData, const QString &elementId, const QColor &color, qreal opacity)
+-{
+-    QString svg = QString::fromUtf8(svgData);
+-    const auto group = auroraeGroupExpression(elementId).match(svg);
+-    if (!group.hasMatch()) {
+-        return {};
+-    }
+-    const QRegularExpression rectangleExpression(QStringLiteral("<rect\\b[^>]*>"));
+-    const QRegularExpression widthExpression(QStringLiteral("\\bwidth\\s*=\\s*[\\\"']46(?:\\.0)?[\\\"']"));
+-    const QRegularExpression heightExpression(QStringLiteral("\\bheight\\s*=\\s*[\\\"']32(?:\\.0)?[\\\"']"));
+-    const QString body = group.captured(1);
+-    auto rectangles = rectangleExpression.globalMatch(body);
+-    while (rectangles.hasNext()) {
+-        const auto rectangleMatch = rectangles.next();
+-        QString rectangle = rectangleMatch.captured(0);
+-        if (!widthExpression.match(rectangle).hasMatch() || !heightExpression.match(rectangle).hasMatch()
+-            || !QRegularExpression(QStringLiteral("(?:\\bfill\\s*:\\s*|\\bfill\\s*=\\s*[\\\"'])#[0-9a-fA-F]{3,8}")).match(rectangle).hasMatch()) {
+-            continue;
+-        }
+-        const QRegularExpression opacityExpression(QStringLiteral("(?:fill-opacity\\s*:\\s*|fill-opacity\\s*=\\s*[\\\"'])([0-9.]+)"));
+-        const auto opacityMatch = opacityExpression.match(rectangle);
+-        const qreal existingOpacity = opacityMatch.hasMatch() ? opacityMatch.captured(1).toDouble() : 1.0;
+-        if (existingOpacity <= 0.0) {
+-            continue;
+-        }
+-        const QString rgb = color.name(QColor::HexRgb);
+-        rectangle.replace(QRegularExpression(QStringLiteral("(\\bfill\\s*:\\s*)#[0-9a-fA-F]{3,8}")), QStringLiteral("\\1%1").arg(rgb));
+-        rectangle.replace(QRegularExpression(QStringLiteral("(\\bfill\\s*=\\s*[\\\"'])#[0-9a-fA-F]{3,8}([\\\"'])")), QStringLiteral("\\1%1\\2").arg(rgb));
+-        const QString alpha = QString::number(opacity, 'f', 3);
+-        const QRegularExpression styleOpacity(QStringLiteral("(fill-opacity\\s*:\\s*)[0-9.]+"));
+-        const QRegularExpression attributeOpacity(QStringLiteral("(fill-opacity\\s*=\\s*[\\\"'])[0-9.]+([\\\"'])"));
+-        if (styleOpacity.match(rectangle).hasMatch()) {
+-            rectangle.replace(styleOpacity, QStringLiteral("\\1%1").arg(alpha));
+-        } else if (attributeOpacity.match(rectangle).hasMatch()) {
+-            rectangle.replace(attributeOpacity, QStringLiteral("\\1%1\\2").arg(alpha));
+-        } else if (rectangle.contains(QStringLiteral("style=\""))) {
+-            if (rectangle.endsWith(QStringLiteral("/>"))) {
+-                rectangle.chop(3);
+-                rectangle += QStringLiteral(";fill-opacity:%1\"/>").arg(alpha);
+-            } else if (rectangle.endsWith(QStringLiteral("\">"))) {
+-                rectangle.chop(2);
+-                rectangle += QStringLiteral(";fill-opacity:%1\">").arg(alpha);
+-            }
+-        } else {
+-            if (rectangle.endsWith(QStringLiteral("/>"))) {
+-                rectangle.chop(2);
+-                rectangle += QStringLiteral(" fill-opacity=\"%1\"/>").arg(alpha);
+-            } else if (rectangle.endsWith(QLatin1Char('>'))) {
+-                rectangle.chop(1);
+-                rectangle += QStringLiteral(" fill-opacity=\"%1\">").arg(alpha);
+-            }
+-        }
+-        const qsizetype absoluteStart = group.capturedStart(1) + rectangleMatch.capturedStart();
+-        svg.replace(absoluteStart, rectangleMatch.capturedLength(), rectangle);
+-        return svg.toUtf8();
+-    }
+-    return {};
+-}
+-
+ QColor paletteGlyphColor(const QPalette &palette, const QColor &surface, qreal glyphOpacity)
+ {
+     QColor best = palette.color(QPalette::ButtonText);
+@@ -573,8 +443,23 @@ QColor captionHoverBackground(const QPalette &palette, const QColor &surface, bo
+ 
+ QColor breezeCloseHoverColor(const QPalette &palette, const QColor &surface)
+ {
+-    const KColorScheme colorScheme(QPalette::Active, KColorScheme::Window);
+-    QColor negative = colorScheme.foreground(KColorScheme::NegativeText).color();
++    // Match KWin's DecorationPalette::color(Warning, Foreground). On modern
++    // schemes that is the inactive Header NegativeText role; old schemes
++    // with a [WM] section read Colors:Window/ForegroundNegative directly.
++    // KWin's default decoration palette is opened from its own effective
++    // config (kwinrc plus KDE's global palette), not from the application's
++    // rc file. Using the application config here can make Kvantum or an
++    // app-specific palette override produce a different warning color from
++    // the native Breeze decoration.
++    const KSharedConfig::Ptr config = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
++    QColor negative;
++    if (KColorScheme::isColorSetSupported(config, KColorScheme::Header)) {
++        negative = KColorScheme(QPalette::Inactive, KColorScheme::Header, config).foreground(KColorScheme::NegativeText).color();
++    } else if (config->group(QStringLiteral("WM")).exists()) {
++        negative = config->group(QStringLiteral("Colors:Window")).readEntry(QStringLiteral("ForegroundNegative"), QColor(237, 21, 2));
++    } else {
++        negative = KColorScheme(QPalette::Inactive, KColorScheme::Window, config).foreground(KColorScheme::NegativeText).color();
++    }
+     if (!negative.isValid() || negative.alpha() == 0) {
+         negative = palette.color(QPalette::BrightText);
+     }
+@@ -699,31 +584,6 @@ bool paintThemeCaptionIcon(QPainter &painter,
+     return true;
+ }
+ 
+-qreal contrastAdjustedHoverOpacity(const QColor &fill, qreal currentOpacity, const QColor &surface, bool pressed)
+-{
+-    const qreal targetContrast = pressed ? 1.24 : 1.16;
+-    const auto ratioAt = [&fill, &surface](qreal opacity) {
+-        return colorContrast(glyphOverSurface(fill, surface, opacity), surface);
+-    };
+-    if (ratioAt(currentOpacity) >= targetContrast) {
+-        return currentOpacity;
+-    }
+-
+-    qreal low = currentOpacity;
+-    qreal high = 0.34;
+-    if (ratioAt(high) < targetContrast) {
+-        return high;
+-    }
+-    for (int i = 0; i < 18; ++i) {
+-        const qreal mid = (low + high) / 2.0;
+-        if (ratioAt(mid) >= targetContrast) {
+-            high = mid;
+-        } else {
+-            low = mid;
+-        }
+-    }
+-    return high;
+-}
+ 
+ }
+ 
+@@ -739,6 +599,8 @@ DolphinCaptionButton::DolphinCaptionButton(Kind kind, QWidget *parent)
+     // for the same reason).
+     setAttribute(Qt::WA_TranslucentBackground);
+     setAttribute(Qt::WA_NoSystemBackground);
++    setAttribute(Qt::WA_StyledBackground, false);
++    setAutoFillBackground(false);
+     // Pinned explicitly rather than relying on the layout's trailing stretch to
+     // absorb all extra space: under some layout/DPI conditions the button was
+     // stretched wider than 46x32, which non-uniformly scales the SVG render and
+@@ -759,6 +621,10 @@ DolphinCaptionButton::DolphinCaptionButton(Kind kind, QWidget *parent)
+             reloadRenderer();
+         }
+     });
++    m_auroraeSizeWatcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("auroraerc")));
++    connect(m_auroraeSizeWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &, const QByteArrayList &) {
++        reloadRenderer();
++    });
+     connect(KIconLoader::global(), &KIconLoader::iconChanged, this, [this](int) {
+         if (!m_renderer) {
+             update();
+@@ -767,7 +633,12 @@ DolphinCaptionButton::DolphinCaptionButton(Kind kind, QWidget *parent)
+     reloadRenderer();
+ }
+ 
+-DolphinCaptionButton::~DolphinCaptionButton() = default;
++DolphinCaptionButton::~DolphinCaptionButton()
++{
++    if (m_auroraeGroupHoverFilterInstalled && qApp) {
++        qApp->removeEventFilter(this);
++    }
++}
+ 
+ bool DolphinCaptionButton::event(QEvent *event)
+ {
+@@ -791,11 +662,63 @@ bool DolphinCaptionButton::event(QEvent *event)
+     } else if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
+         update();
+     }
++    updateAuroraeGroupHover();
+     return result;
+ }
+ 
++bool DolphinCaptionButton::eventFilter(QObject *watched, QEvent *event)
++{
++    Q_UNUSED(watched)
++    if (m_auroraeButtonGroupHover
++        && (event->type() == QEvent::MouseMove || event->type() == QEvent::HoverMove || event->type() == QEvent::Enter
++            || event->type() == QEvent::Leave || event->type() == QEvent::HoverEnter || event->type() == QEvent::HoverLeave)) {
++        updateAuroraeGroupHover();
++    }
++    return false;
++}
++
++void DolphinCaptionButton::updateAuroraeGroupHover()
++{
++    QWidget *group = parentWidget();
++    if (!group || !m_auroraeButtonGroupHover) {
++        return;
++    }
++    QRect bounds;
++    const auto buttons = group->findChildren<DolphinCaptionButton *>(QString(), Qt::FindDirectChildrenOnly);
++    for (DolphinCaptionButton *button : buttons) {
++        if (button->isVisible()) {
++            const QRect frameRect = button->auroraeButtonRect().translated(button->geometry().topLeft());
++            bounds = bounds.isNull() ? frameRect : bounds.united(frameRect);
++        }
++    }
++    const bool hovered = !bounds.isNull() && bounds.contains(group->mapFromGlobal(QCursor::pos()));
++    for (DolphinCaptionButton *button : buttons) {
++        button->setAuroraeParentHovered(hovered);
++    }
++}
++
++void DolphinCaptionButton::updateAuroraeGroupHoverFilter()
++{
++    if (m_auroraeButtonGroupHover && !m_auroraeGroupHoverFilterInstalled && qApp) {
++        setMouseTracking(true);
++        if (QWidget *group = parentWidget()) {
++            group->setMouseTracking(true);
++            group->setAttribute(Qt::WA_Hover, true);
++        }
++        qApp->installEventFilter(this);
++        m_auroraeGroupHoverFilterInstalled = true;
++    } else if (!m_auroraeButtonGroupHover && m_auroraeGroupHoverFilterInstalled && qApp) {
++        qApp->removeEventFilter(this);
++        m_auroraeGroupHoverFilterInstalled = false;
++    }
++    updateAuroraeGroupHover();
++}
++
+ QSize DolphinCaptionButton::sizeHint() const
+ {
++    if (m_auroraeDecorationSelected) {
++        return QSize(m_auroraeButtonWidth, m_auroraeButtonHeight + m_auroraeButtonMarginTop);
++    }
+     if (m_oxygenDecorationSelected) {
+         return QSize(m_oxygenButtonSize, DolphinFrameless::TitleBarHeight);
+     }
+@@ -814,7 +737,7 @@ void DolphinCaptionButton::setMaximized(bool maximized)
+         return;
+     }
+     m_maximized = maximized;
+-    if (m_kind == Kind::MaximizeRestore) {
++    if (m_kind == Kind::MaximizeRestore || m_auroraeDecorationSelected) {
+         reloadRenderer();
+     }
+ }
+@@ -832,6 +755,12 @@ void DolphinCaptionButton::reloadRenderer()
+ {
+     const QSize previousSize = size();
+     const bool previousBreezeMetrics = m_breezeDecorationSelected;
++    const bool previousAuroraeMetrics = m_auroraeDecorationSelected;
++    const QSize previousAuroraeButtonSize(m_auroraeButtonWidth, m_auroraeButtonHeight + m_auroraeButtonMarginTop);
++    const int previousAuroraeSpacing = m_auroraeButtonSpacing;
++    const int previousAuroraeLeadingInset = m_auroraeLeadingInset;
++    const int previousAuroraeTrailingInset = m_auroraeTrailingInset;
++    const bool previousAuroraeGroupHover = m_auroraeButtonGroupHover;
+     const bool previousOxygenMetrics = m_oxygenDecorationSelected;
+     const int previousOxygenButtonSize = m_oxygenButtonSize;
+     const int previousOxygenButtonSpacing = m_oxygenButtonSpacing;
+@@ -839,6 +768,41 @@ void DolphinCaptionButton::reloadRenderer()
+     const bool previousOxygenUseWindowColors = m_oxygenUseWindowColors;
+     const DecorationTheme selectedDecoration = selectedDecorationTheme();
+     m_auroraeDecorationSelected = !selectedDecoration.auroraeDirectory.isEmpty();
++    if (m_auroraeDecorationSelected) {
++        const AuroraeButtonMetrics metrics = auroraeButtonMetrics(selectedDecoration.auroraeDirectory, m_kind, m_maximized);
++        m_auroraeButtonWidth = metrics.width;
++        m_auroraeButtonHeight = metrics.height;
++        m_auroraeButtonMarginTop = metrics.marginTop;
++        m_auroraeButtonSpacing = metrics.spacing;
++        m_auroraeLeadingInset = metrics.leadingInset;
++        m_auroraeTrailingInset = metrics.trailingInset;
++        m_auroraeButtonGroupHover = metrics.buttonGroupHover;
++        if (!m_auroraeButtonGroupHover) {
++            m_auroraeParentHovered = false;
++        }
++        const QString configPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                           QStringLiteral("aurorae/themes/%1/%1rc").arg(selectedDecoration.auroraeDirectory));
++        if (configPath != m_auroraeConfigPath) {
++            m_auroraeConfigWatcher.reset();
++            m_auroraeConfigPath = configPath;
++            if (!configPath.isEmpty()) {
++                m_auroraeConfigWatcher = KConfigWatcher::create(KSharedConfig::openConfig(configPath));
++                connect(m_auroraeConfigWatcher.data(), &KConfigWatcher::configChanged, this, &DolphinCaptionButton::reloadRenderer);
++            }
++        }
++    } else {
++        m_auroraeConfigWatcher.reset();
++        m_auroraeConfigPath.clear();
++        m_auroraeButtonWidth = 20;
++        m_auroraeButtonHeight = 20;
++        m_auroraeButtonMarginTop = 0;
++        m_auroraeButtonSpacing = 5;
++        m_auroraeLeadingInset = 5;
++        m_auroraeTrailingInset = 5;
++        m_auroraeButtonGroupHover = false;
++        m_auroraeParentHovered = false;
++    }
++    updateAuroraeGroupHoverFilter();
+     m_breezeDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("breeze"), Qt::CaseInsensitive);
+     m_oxygenDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("oxygen"), Qt::CaseInsensitive);
+     if (m_oxygenDecorationSelected) {
+@@ -850,38 +814,44 @@ void DolphinCaptionButton::reloadRenderer()
+     }
+     QString path;
+     if (!selectedDecoration.auroraeDirectory.isEmpty()) {
+-        path = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+-                                      QStringLiteral("aurorae/themes/%1/%2.svg").arg(selectedDecoration.auroraeDirectory, svgFileName(m_kind, m_maximized)));
++        path = locateAuroraeButtonAsset(selectedDecoration.auroraeDirectory, svgFileName(m_kind, m_maximized));
++        if (path.isEmpty() && m_kind == Kind::MaximizeRestore && m_maximized) {
++            path = locateAuroraeButtonAsset(selectedDecoration.auroraeDirectory, QStringLiteral("maximize"));
++        }
+     }
+     if (!path.isEmpty()) {
+-        QFile file(path);
+-        if (file.open(QIODevice::ReadOnly)) {
+-            const QByteArray contents = file.readAll();
+-            auto renderer = std::make_unique<QSvgRenderer>(contents);
+-            if (renderer->isValid()) {
+-                m_svgData = contents;
+-                m_renderer = std::move(renderer);
+-                if (size() != sizeHint()) {
+-                    setFixedSize(sizeHint());
+-                }
+-                if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
+-                    || previousOxygenMetrics != m_oxygenDecorationSelected || previousOxygenButtonSize != m_oxygenButtonSize
+-                    || previousOxygenButtonSpacing != m_oxygenButtonSpacing || previousOxygenLeadingInset != m_oxygenLeadingInset
+-                    || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
+-                    Q_EMIT captionMetricsChanged();
+-                }
+-                update();
+-                return;
++        auto renderer = std::make_unique<KSvg::FrameSvg>();
++        renderer->setImagePath(path);
++        renderer->setElementPrefix(QStringLiteral("active"));
++        renderer->setDevicePixelRatio(qMax<qreal>(1.0, devicePixelRatioF()));
++        renderer->resizeFrame(QSizeF(m_auroraeButtonWidth, m_auroraeButtonHeight));
++        if (renderer->isValid() && renderer->hasElementPrefix(QStringLiteral("active"))) {
++            m_renderer = std::move(renderer);
++            if (size() != sizeHint()) {
++                setFixedSize(sizeHint());
+             }
++            if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
++                || previousAuroraeMetrics != m_auroraeDecorationSelected
++                || previousAuroraeButtonSize != QSize(m_auroraeButtonWidth, m_auroraeButtonHeight + m_auroraeButtonMarginTop)
++                || previousAuroraeSpacing != m_auroraeButtonSpacing || previousAuroraeLeadingInset != m_auroraeLeadingInset
++                || previousAuroraeTrailingInset != m_auroraeTrailingInset || previousAuroraeGroupHover != m_auroraeButtonGroupHover || previousOxygenMetrics != m_oxygenDecorationSelected
++                || previousOxygenButtonSize != m_oxygenButtonSize || previousOxygenButtonSpacing != m_oxygenButtonSpacing
++                || previousOxygenLeadingInset != m_oxygenLeadingInset || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
++                Q_EMIT captionMetricsChanged();
++            }
++            update();
++            return;
+         }
+     }
+     m_renderer.reset();
+-    m_svgData.clear();
+     if (size() != sizeHint()) {
+         setFixedSize(sizeHint());
+     }
+     if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
+-        || previousOxygenMetrics != m_oxygenDecorationSelected || previousOxygenButtonSize != m_oxygenButtonSize
++        || previousAuroraeMetrics != m_auroraeDecorationSelected
++        || previousAuroraeButtonSize != QSize(m_auroraeButtonWidth, m_auroraeButtonHeight + m_auroraeButtonMarginTop)
++        || previousAuroraeSpacing != m_auroraeButtonSpacing || previousAuroraeLeadingInset != m_auroraeLeadingInset
++        || previousAuroraeTrailingInset != m_auroraeTrailingInset || previousAuroraeGroupHover != m_auroraeButtonGroupHover || previousOxygenMetrics != m_oxygenDecorationSelected || previousOxygenButtonSize != m_oxygenButtonSize
+         || previousOxygenButtonSpacing != m_oxygenButtonSpacing || previousOxygenLeadingInset != m_oxygenLeadingInset
+         || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
+         Q_EMIT captionMetricsChanged();
+@@ -891,29 +861,83 @@ void DolphinCaptionButton::reloadRenderer()
+ 
+ QString DolphinCaptionButton::svgElementId() const
+ {
+-    const QString state = isDown() ? QStringLiteral("pressed") : (underMouse() ? QStringLiteral("hover") : QStringLiteral("active"));
+-    if (m_windowActive) {
+-        return state + QStringLiteral("-center");
++    if (!m_renderer || !m_renderer->isValid()) {
++        return QStringLiteral("active-center");
++    }
++    const auto exists = [this](const QString &prefix) { return m_renderer->hasElementPrefix(prefix); };
++    const bool pressed = isDown() || (isChecked() && m_kind != Kind::MaximizeRestore);
++    const bool hovered = underMouse() || m_auroraeParentHovered;
++    const bool active = m_windowActive;
++    const bool enabled = isEnabled();
++
++    if (active) {
++        if (pressed) {
++            return exists(QStringLiteral("pressed")) ? QStringLiteral("pressed") : QStringLiteral("active");
++        }
++        if (hovered && exists(QStringLiteral("hover"))) {
++            return QStringLiteral("hover");
++        }
++        if (!enabled && exists(QStringLiteral("deactivated"))) {
++            return QStringLiteral("deactivated");
++        }
++        return QStringLiteral("active");
++    }
++
++    if (pressed) {
++        if (exists(QStringLiteral("pressed-inactive"))) {
++            return QStringLiteral("pressed-inactive");
++        }
++        if (exists(QStringLiteral("pressed"))) {
++            return QStringLiteral("pressed");
++        }
++    } else if (hovered) {
++        if (exists(QStringLiteral("hover-inactive"))) {
++            return QStringLiteral("hover-inactive");
++        }
++        if (exists(QStringLiteral("hover"))) {
++            return QStringLiteral("hover");
++        }
++    }
++    if (!enabled) {
++        if (exists(QStringLiteral("deactivated-inactive"))) {
++            return QStringLiteral("deactivated-inactive");
++        }
++        if (exists(QStringLiteral("deactivated"))) {
++            return QStringLiteral("deactivated");
++        }
+     }
+-    // The Aurorae element naming for the inactive-window case only has its own
+-    // "inactive-center" element for the plain state; hover/press still recolor.
+-    return (state == QStringLiteral("active")) ? QStringLiteral("inactive-center") : state + QStringLiteral("-inactive-center");
++    return exists(QStringLiteral("inactive")) ? QStringLiteral("inactive") : QStringLiteral("active");
+ }
+ 
+ void DolphinCaptionButton::changeEvent(QEvent *event)
+ {
+     QAbstractButton::changeEvent(event);
++    if (event->type() == QEvent::StyleChange) {
++        // The caption widget paints its complete custom surface. Do not let a
++        // style's PE_Widget/auto-fill background show beneath the hover shape.
++        setAttribute(Qt::WA_StyledBackground, false);
++        setAutoFillBackground(false);
++    }
+     switch (event->type()) {
+     case QEvent::ApplicationPaletteChange:
+     case QEvent::PaletteChange:
+     case QEvent::StyleChange:
++    case QEvent::DevicePixelRatioChange:
+         reloadRenderer();
+         break;
++    case QEvent::EnabledChange:
++        update();
++        break;
+     default:
+         break;
+     }
+ }
+ 
++QRect DolphinCaptionButton::auroraeButtonRect() const
++{
++    return QRect(0, m_auroraeButtonMarginTop, m_auroraeButtonWidth, m_auroraeButtonHeight);
++}
++
+ void DolphinCaptionButton::paintEvent(QPaintEvent *event)
+ {
+     Q_UNUSED(event)
+@@ -921,59 +945,15 @@ void DolphinCaptionButton::paintEvent(QPaintEvent *event)
+     painter.setRenderHint(QPainter::Antialiasing);
+ 
+     bool rendered = false;
+-    if (m_renderer) {
++    if (m_renderer && m_renderer->isValid()) {
+         const QString elementId = svgElementId();
+-        if (m_renderer->elementExists(elementId)) {
+-            const QPalette titleBarPalette = parentWidget() ? parentWidget()->palette() : palette();
+-            const QColor surface = titleBarPalette.color(QPalette::Window).darker(115);
+-            QByteArray adjustedData = m_svgData;
+-            bool svgAdjusted = false;
+-            bool paletteFallbackNeeded = false;
+-
+-            const bool hoverState = elementId.startsWith(QLatin1String("hover"));
+-            const bool pressedState = elementId.startsWith(QLatin1String("pressed"));
+-            if (m_kind != Kind::Close && (hoverState || pressedState)) {
+-                const SvgStateBackground background = inspectFullButtonBackground(adjustedData, elementId);
+-                if (background.safelyAdaptable) {
+-                    const QColor currentFill = glyphOverSurface(background.color, surface, background.opacity);
+-                    if (colorContrast(currentFill, surface) < (pressedState ? 1.24 : 1.16)) {
+-                        const QColor contrastColor = paletteGlyphColor(titleBarPalette, surface, 1.0);
+-                        const qreal adjustedOpacity = contrastAdjustedHoverOpacity(contrastColor, background.opacity, surface, pressedState);
+-                        const QByteArray backgroundAdjusted = adaptSvgHoverBackground(adjustedData, elementId, contrastColor, adjustedOpacity);
+-                        if (!backgroundAdjusted.isEmpty()) {
+-                            adjustedData = backgroundAdjusted;
+-                            svgAdjusted = true;
+-                        }
+-                    }
+-                }
+-            }
+-
+-            const SvgGlyphInfo glyph = inspectSvgGlyph(adjustedData, elementId);
+-            const QColor sourceColor = glyphOverSurface(glyph.color, surface, glyph.opacity);
+-            const bool sourceContrastGood = glyph.color.isValid() && colorContrast(sourceColor, surface) >= 3.0;
+-            if (!sourceContrastGood && !glyph.strongStateBackground) {
+-                const QColor adaptedColor = paletteGlyphColor(titleBarPalette, surface, glyph.opacity);
+-                const QByteArray recoloredData = glyph.safelyRecolorable ? recolorSvgGlyph(adjustedData, elementId, adaptedColor) : QByteArray();
+-                QSvgRenderer adaptedRenderer(recoloredData);
+-                if (adaptedRenderer.isValid() && adaptedRenderer.elementExists(elementId)) {
+-                    adaptedRenderer.render(&painter, elementId, rect());
+-                    rendered = true;
+-                } else {
+-                    paletteFallbackNeeded = true;
+-                }
+-            } else {
+-                if (!svgAdjusted) {
+-                    m_renderer->render(&painter, elementId, rect());
+-                    rendered = true;
+-                }
+-            }
+-            if (!rendered && !paletteFallbackNeeded && svgAdjusted) {
+-                QSvgRenderer adjustedRenderer(adjustedData);
+-                if (adjustedRenderer.isValid() && adjustedRenderer.elementExists(elementId)) {
+-                    adjustedRenderer.render(&painter, elementId, rect());
+-                    rendered = true;
+-                }
+-            }
++        if (m_renderer->hasElementPrefix(elementId)) {
++            // Aurorae owns the glyph, background, opacity and state artwork.
++            // KSvg's frame renderer is the same nine-slice path KWin uses.
++            m_renderer->setElementPrefix(elementId);
++            m_renderer->resizeFrame(QSizeF(m_auroraeButtonWidth, m_auroraeButtonHeight));
++            m_renderer->paintFrame(&painter, QPointF(0, m_auroraeButtonMarginTop));
++            rendered = true;
+         }
+     }
+     if (!rendered && m_oxygenDecorationSelected) {
+@@ -1013,28 +993,33 @@ void DolphinCaptionButton::paintEvent(QPaintEvent *event)
+ 
+         QColor glyphSurface = titleBarSurface;
+         QColor forcedGlyphColor;
++        QColor resolvedWarningColor;
++        QColor resolvedHoverFill;
+         const bool pointerOverButton = m_kind == Kind::Close ? m_closePointerInside : underMouse();
++        const bool windowActiveNow = window() && window()->isActiveWindow();
+         if (pointerOverButton || isDown()) {
+             QColor hoverFill;
+             if (m_breezeDecorationSelected) {
+                 const QColor titleBarText = paletteGlyphColor(titleBarPalette, titleBarSurface, 1.0);
+                 if (m_kind == Kind::Close) {
+                     const QColor negativeColor = breezeCloseHoverColor(titleBarPalette, titleBarSurface);
++                    resolvedWarningColor = negativeColor;
+                     if (isDown()) {
+                         // Breeze uses a darker negative-action fill while the
+                         // close button is pressed, with the titlebar color as
+                         // its glyph.
+-                        hoverFill = negativeColor.darker();
++                        hoverFill = BreezeCloseColors::fill(negativeColor, windowActiveNow, true);
+                         forcedGlyphColor = titleBarSurface;
+                     } else {
+                         // Match Breeze's close hover: a negative-action circle
+                         // with the titlebar color as the X glyph. The explicit
+                         // color bypasses generic icon contrast recoloring.
+-                        hoverFill = negativeColor;
++                        // Breeze's active and inactive settled hover fills differ:
++                        // active is the lighter warning color; inactive is the
++                        // original warning color. Read live top-level activation
++                        // to avoid a stale titlebar-controller cache.
++                        hoverFill = BreezeCloseColors::fill(negativeColor, windowActiveNow, false);
+                         forcedGlyphColor = titleBarSurface;
+-                        if (m_windowActive) {
+-                            hoverFill = hoverFill.lighter();
+-                        }
+                     }
+                 } else if (isDown()) {
+                     hoverFill = KColorUtils::mix(titleBarSurface, titleBarText, 0.3);
+@@ -1050,6 +1035,7 @@ void DolphinCaptionButton::paintEvent(QPaintEvent *event)
+                 hoverFill = captionHoverBackground(palette(), titleBarSurface, isDown());
+                 painter.fillRect(rect(), hoverFill);
+             }
++            resolvedHoverFill = hoverFill;
+             glyphSurface = glyphOverSurface(hoverFill, titleBarSurface, 1.0);
+         }
+ 
+diff --git a/src/dolphincaptionbutton.h b/src/dolphincaptionbutton.h
+index 9518475..45db229 100644
+--- a/src/dolphincaptionbutton.h
++++ b/src/dolphincaptionbutton.h
+@@ -7,12 +7,14 @@
+ #define DOLPHIN_CAPTION_BUTTON_H
+ 
+ #include <QAbstractButton>
+-#include <QByteArray>
++#include <QString>
+ #include <KConfigWatcher>
+ 
+ #include <memory>
+ 
+-class QSvgRenderer;
++namespace KSvg {
++class FrameSvg;
++}
+ 
+ /**
+  * A window caption button (close/minimize/maximize) that renders using the same
+@@ -43,6 +45,29 @@ public:
+     void setWindowActive(bool active);
+ 
+     /** Whether the selected KWin decoration uses the compact Breeze button group. */
++    bool usesAuroraeMetrics() const
++    {
++        return m_auroraeDecorationSelected;
++    }
++
++    int auroraeButtonSpacing() const
++    {
++        return m_auroraeButtonSpacing;
++    }
++
++    int auroraeLeadingInset() const
++    {
++        return m_auroraeLeadingInset;
++    }
++
++    void setAuroraeParentHovered(bool hovered)
++    {
++        if (m_auroraeParentHovered != hovered) {
++            m_auroraeParentHovered = hovered;
++            update();
++        }
++    }
++
+     bool usesBreezeMetrics() const
+     {
+         return m_breezeDecorationSelected;
+@@ -68,17 +93,30 @@ Q_SIGNALS:
+ 
+ protected:
+     bool event(QEvent *event) override;
++    bool eventFilter(QObject *watched, QEvent *event) override;
+     void changeEvent(QEvent *event) override;
+     void paintEvent(QPaintEvent *event) override;
+ 
+ private:
+     QString svgElementId() const;
++    QRect auroraeButtonRect() const;
++    void updateAuroraeGroupHover();
++    void updateAuroraeGroupHoverFilter();
+     void reloadRenderer();
+ 
+     Kind m_kind;
+     bool m_maximized = false;
+     bool m_windowActive = true;
+     bool m_auroraeDecorationSelected = false;
++    int m_auroraeButtonWidth = 20;
++    int m_auroraeButtonHeight = 20;
++    int m_auroraeButtonMarginTop = 0;
++    int m_auroraeButtonSpacing = 5;
++    int m_auroraeLeadingInset = 5;
++    int m_auroraeTrailingInset = 5;
++    bool m_auroraeButtonGroupHover = false;
++    bool m_auroraeParentHovered = false;
++    bool m_auroraeGroupHoverFilterInstalled = false;
+     bool m_breezeDecorationSelected = false;
+     bool m_oxygenDecorationSelected = false;
+     bool m_oxygenUseWindowColors = true;
+@@ -88,8 +126,10 @@ private:
+     int m_oxygenLeadingInset = 0;
+     KConfigWatcher::Ptr m_kwinConfigWatcher;
+     KConfigWatcher::Ptr m_oxygenConfigWatcher;
+-    QByteArray m_svgData;
+-    std::unique_ptr<QSvgRenderer> m_renderer;
++    KConfigWatcher::Ptr m_auroraeConfigWatcher;
++    QString m_auroraeConfigPath;
++    KConfigWatcher::Ptr m_auroraeSizeWatcher;
++    std::unique_ptr<KSvg::FrameSvg> m_renderer;
+ };
+ 
+ #endif
+diff --git a/src/tests/CMakeLists.txt b/src/tests/CMakeLists.txt
+index 378fb0e..a74b261 100644
+--- a/src/tests/CMakeLists.txt
++++ b/src/tests/CMakeLists.txt
+@@ -9,6 +9,8 @@ include(ECMAddTests)
+ 
+ include(FindGem)  # For servicemenutest, see bottom of this file
+ 
++ecm_add_test(dolphincaptioncolortest.cpp LINK_LIBRARIES Qt6::Gui Qt6::Test)
++
+ # KItemSetTest
+ ecm_add_test(kitemsettest.cpp LINK_LIBRARIES dolphinprivate Qt6::Test)
+ 
+diff --git a/src/tests/dolphincaptioncolortest.cpp b/src/tests/dolphincaptioncolortest.cpp
+new file mode 100644
+index 0000000..37feb21
+--- /dev/null
++++ b/src/tests/dolphincaptioncolortest.cpp
+@@ -0,0 +1,46 @@
++/*
++ * SPDX-FileCopyrightText: 2026 KDE Contributors
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "../BreezeCloseColors.h"
++
++#include <QImage>
++#include <QPainter>
++#include <QTest>
++
++class DolphinCaptionColorTest final : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void breezeClosePixelsMatchNativeStates()
++    {
++        const QColor warning(QStringLiteral("#ff6e82"));
++        const auto renderFill = [](const QColor &fill) {
++            QImage image(24, 24, QImage::Format_ARGB32_Premultiplied);
++            image.fill(QColor(QStringLiteral("#dee0e2")));
++            QPainter painter(&image);
++            painter.setPen(Qt::NoPen);
++            painter.setBrush(fill);
++            painter.drawEllipse(QRect(3, 3, 18, 18));
++            painter.end();
++            return image.pixelColor(12, 12);
++        };
++
++        const QColor activeHover = warning.lighter();
++        const QColor inactiveHover = warning;
++        const QColor pressed = warning.darker();
++
++        QCOMPARE(BreezeCloseColors::fill(warning, true, false), activeHover);
++        QCOMPARE(BreezeCloseColors::fill(warning, false, false), inactiveHover);
++        QCOMPARE(BreezeCloseColors::fill(warning, true, true), pressed);
++        QCOMPARE(renderFill(BreezeCloseColors::fill(warning, true, false)), QColor(QStringLiteral("#ffffedf0")));
++        QCOMPARE(renderFill(BreezeCloseColors::fill(warning, false, false)), QColor(QStringLiteral("#ffff6e82")));
++        QCOMPARE(renderFill(BreezeCloseColors::fill(warning, true, true)), QColor(QStringLiteral("#ff7f3741")));
++    }
++};
++
++QTEST_APPLESS_MAIN(DolphinCaptionColorTest)
++
++#include "dolphincaptioncolortest.moc"

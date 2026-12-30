@@ -44,6 +44,7 @@ DEPEND="
 	>=kde-frameworks/knotifications-${KFMIN}:6
 	>=kde-frameworks/kparts-${KFMIN}:6
 	>=kde-frameworks/kservice-${KFMIN}:6
+	>=kde-frameworks/ksvg-${KFMIN}:6
 	>=kde-frameworks/ktextwidgets-${KFMIN}:6
 	>=kde-frameworks/kwidgetsaddons-${KFMIN}:6
 	>=kde-frameworks/kwindowsystem-${KFMIN}:6[X]
@@ -64,6 +65,7 @@ RDEPEND="${DEPEND}
 
 PATCHES=(
 	"${FILESDIR}/dolphin-tabs-in-titlebar-26.12.patch"
+	"${FILESDIR}/dolphin-caption-rendering-26.12.patch"
 	"${FILESDIR}/dolphin-info-dock-no-baloo-26.12.patch"
 )
 
