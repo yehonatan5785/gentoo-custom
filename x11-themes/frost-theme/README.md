@@ -83,3 +83,15 @@ foregrounds are dark on the bright teal selection. Frost Dark retains light
 text over its translucent teal selection. Neutral surfaces, transparency, blur,
 and the 8% sidebar tint are unchanged. The Frost Aurorae decoration assets
 remain unchanged by the application accent update.
+
+When the enhanced overlay Kvantum package is enabled and selected as the Qt
+style, Frost inherits the effective KDE colour scheme's selection, focus and
+link colours, plus the independently selected KDE accent. When KDE derives the
+accent from wallpaper, Kvantum uses the effective palette instead of a stale
+stored accent value. The Colours KCM's scheme thumbnails are rendered from each
+preview's own palette, so their accents remain distinct from the currently
+active desktop scheme. Frost Light and Frost Dark retain LOSP teal as their
+default accent, and explicit `FrostLight` or `FrostDark` theme selections remain
+authoritative. Other Kvantum themes and the Frost Aurorae decorations are not
+recoloured by this integration. Restart affected Qt applications after
+changing the KDE colour scheme or accent to refresh their application palette.

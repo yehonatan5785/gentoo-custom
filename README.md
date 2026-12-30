@@ -87,6 +87,8 @@ The themes are installed system-wide. Installation does not activate the themes 
 
 When the enhanced overlay Kvantum package is selected, choosing paired `Frost` resolves to the light or dark theme from the effective KDE colour scheme when an application starts. Explicit `FrostLight`, `FrostDark`, and other selected theme names remain unchanged. Restart Dolphin after changing the colour scheme or Kvantum theme.
 
+Frost Light and Frost Dark use LOSP teal (`#10C8C8`) as their default accent. With the enhanced Frost Kvantum integration, selection, focus, link and accent-bearing SVG colours inherit the effective KDE colour scheme and independently selected accent, including wallpaper-derived accents. The Colours KCM previews use each scheme's own palette, so differently coloured previews remain distinct even when the current desktop accent is teal. This inheritance applies only to Frost themes; other Kvantum themes are unaffected. Restart affected Qt applications after changing the KDE colour scheme or accent so their application palette is refreshed.
+
 Frost Light and Frost Dark retain translucent surfaces, blur, and the subtle 8% Places sidebar tint. The Qogir package retains the original blue variants and adds `Qogir-Teal`, `Qogir-Teal-Light`, and `Qogir-Teal-Dark` with LOSP teal accents and a matching Dolphin application icon.
 
 User-local Kvantum files take precedence over installed files. For example, `~/.config/Kvantum/Frost/` (or `$XDG_CONFIG_HOME/Kvantum/Frost/`) overrides `/usr/share/Kvantum/Frost/`. Review any older local copy if an installed theme update does not appear.
