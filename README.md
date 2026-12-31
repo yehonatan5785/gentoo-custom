@@ -44,6 +44,7 @@ Features include:
 - Support for left-hand, right-hand and split window-button layouts.
 - Theme-aware titlebar, tab and toolbar surfaces, translucency and blur.
 - Integration with supported Aurorae decorations and native Breeze and Oxygen caption controls, with a neutral fallback for other decorations.
+- Live Aurorae button-metric refresh when the selected decoration configuration is edited or atomically replaced.
 - A setting under **Configure Dolphin → Interface → Folders & Tabs** to return to Dolphin's traditional layout (restart required).
 
 **Compatibility:** The custom titlebar was tested on Wayland with Frost Light and Dark, Breeze Light and Dark, Oxygen Light and Dark, and opaque Kvantum. Restart Dolphin after changing the KDE colour scheme, application style, window decoration, or Kvantum selection; style changes are applied at startup.
@@ -62,6 +63,7 @@ Features include:
 - A menu bar that shares the active terminal profile surface when shown in experimental titlebar mode.
 - Profile-aware support for terminal colours, background images, opacity and blur; opaque profiles remain opaque.
 - Decoration-aware caption controls for Frost Aurorae, Breeze and Oxygen, with left/right placement and native button metrics.
+- Live Aurorae caption-metric refresh for edits and atomic replacement of the selected decoration configuration.
 - Rounded corners and profile-controlled blur without competing blur requests when the optional enhanced Kvantum capability is present.
 - The traditional Konsole titlebar and toolbar when experimental titlebar mode is disabled.
 

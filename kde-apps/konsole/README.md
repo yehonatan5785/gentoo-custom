@@ -15,6 +15,10 @@ Tab reordering, overflow and closing use Konsole's existing session-backed tab m
 Cross-process tab transfer is not supported. Terminal sessions and their PTY-backed views are owned by the source Konsole process; transferring them to another process would require a separate session-broker architecture. A desktop detachment creates a new window in the same process, so it does not have this limitation.
 
 Caption buttons follow the selected KWin decoration where supported: Aurorae assets are used for Frost decorations, while Breeze and Oxygen use their decoration-specific rendering and metrics. Button placement and traditional titlebar mode remain available through Konsole's existing settings.
+For Aurorae decorations, the selected theme's absolute configuration file is
+watched directly and button metrics refresh on edits and atomic replacement.
+The separate `auroraerc` button-size setting continues to refresh through
+KConfigWatcher.
 
 ## USE flags and dependencies
 

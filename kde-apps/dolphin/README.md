@@ -99,6 +99,10 @@ Wayland regression checks with Frost Dark, Frost Light, Breeze Light, Breeze
 Dark, Oxygen Light, Oxygen Dark, and opaque Kvantum. Dolphin reads these
 selections at startup, so restart it after each theme change. Native titlebar
 and multi-tab checks are represented in the automated main-window test target.
+When a supported Aurorae decoration is active, its theme configuration is
+watched directly, so button metrics refresh after edits or atomic replacement
+without restarting Dolphin. Aurorae's relative `auroraerc` button-size
+settings continue to use KConfigWatcher.
 
 ## Installed-package regression checklist
 
