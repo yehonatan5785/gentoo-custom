@@ -1,8 +1,7 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 98dfaa4..7560a79 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -59,6 +59,7 @@ find_package(KF6 ${KF6_DEP_VERSION} REQUIRED
+@@ -59,6 +59,7 @@
      NotifyConfig
      Parts
      Service
@@ -11,10 +10,9 @@ index 98dfaa4..7560a79 100644
      WidgetsAddons
      WindowSystem
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 4f8e2fe..4384f85 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -324,6 +324,7 @@ target_link_libraries(konsoleapp
+@@ -324,6 +324,7 @@
      PRIVATE
          konsoleprivate
          konsolelogging
@@ -23,7 +21,6 @@ index 4f8e2fe..4384f85 100644
          KF6::ConfigCore
          KF6::ConfigWidgets
 diff --git a/src/autotests/TitleBarForegroundTest.cpp b/src/autotests/TitleBarForegroundTest.cpp
-index 638b408..7aa7ba5 100644
 --- a/src/autotests/TitleBarForegroundTest.cpp
 +++ b/src/autotests/TitleBarForegroundTest.cpp
 @@ -3,6 +3,7 @@
@@ -34,13 +31,13 @@ index 638b408..7aa7ba5 100644
  #include "../widgets/TitleBarForeground.h"
  #include "../widgets/TitleBarTabStyle.h"
  
-@@ -96,8 +97,35 @@ class TitleBarForegroundTest : public QObject
+@@ -96,7 +97,34 @@
  private Q_SLOTS:
      void lightSurfaceUsesDarkForegroundAtPaintTime();
      void darkSurfaceUsesLightForegroundAtPaintTime();
 +    void breezeClosePixelsMatchNativeStates();
  };
- 
++
 +void TitleBarForegroundTest::breezeClosePixelsMatchNativeStates()
 +{
 +    const QColor warning(QStringLiteral("#ff6e82"));
@@ -66,13 +63,10 @@ index 638b408..7aa7ba5 100644
 +    QCOMPARE(renderFill(BreezeCloseColors::fill(warning, false, false)), QColor(QStringLiteral("#ffff6e82")));
 +    QCOMPARE(renderFill(BreezeCloseColors::fill(warning, true, true)), QColor(QStringLiteral("#ff7f3741")));
 +}
-+
+ 
  void TitleBarForegroundTest::lightSurfaceUsesDarkForegroundAtPaintTime()
  {
-     const QColor foreground = readableTitleBarForeground(QColor(Qt::white), {QColor(Qt::white), QColor(230, 230, 230)});
 diff --git a/src/widgets/BreezeCloseColors.h b/src/widgets/BreezeCloseColors.h
-new file mode 100644
-index 0000000..7548bfc
 --- /dev/null
 +++ b/src/widgets/BreezeCloseColors.h
 @@ -0,0 +1,17 @@
@@ -94,10 +88,16 @@ index 0000000..7548bfc
 +}
 +}
 diff --git a/src/widgets/KonsoleCaptionButton.cpp b/src/widgets/KonsoleCaptionButton.cpp
-index 322e5ce..59f5d72 100644
 --- a/src/widgets/KonsoleCaptionButton.cpp
 +++ b/src/widgets/KonsoleCaptionButton.cpp
-@@ -15,13 +15,13 @@
+@@ -9,19 +9,20 @@
+ #include "config-konsole.h"
+ 
+ #include <KConfigGroup>
++#include <KDirWatch>
+ #include <KColorScheme>
+ #include <KColorUtils>
+ #include <KIconLoader>
  #include <KSharedConfig>
  
  #include <QApplication>
@@ -112,7 +112,7 @@ index 322e5ce..59f5d72 100644
  #include <QFontMetrics>
  #include <QLinearGradient>
  #include <QIcon>
-@@ -33,11 +33,12 @@
+@@ -33,11 +34,12 @@
  #include <QPolygonF>
  #include <QPixmap>
  #include <QRadialGradient>
@@ -127,10 +127,11 @@ index 322e5ce..59f5d72 100644
  
  using namespace Konsole;
  
-@@ -50,6 +51,54 @@ struct DecorationTheme
+@@ -49,6 +51,54 @@
+     QString theme;
      QString auroraeDirectory;
  };
- 
++
 +struct AuroraeButtonMetrics
 +{
 +    int width = 20;
@@ -178,11 +179,10 @@ index 322e5ce..59f5d72 100644
 +    metrics.trailingInset = qRound(metrics.trailingInset * dpiScale);
 +    return metrics;
 +}
-+
+ 
  struct OxygenMetrics
  {
-     int buttonSize = 28;
-@@ -318,6 +367,18 @@ QString svgFileName(CaptionButton::Kind kind, bool maximized)
+@@ -318,6 +368,18 @@
      return QString();
  }
  
@@ -201,10 +201,12 @@ index 322e5ce..59f5d72 100644
  qreal colorLuminance(const QColor &color)
  {
      const auto channel = [](qreal value) {
-@@ -342,197 +403,6 @@ QColor glyphOverSurface(const QColor &glyph, const QColor &surface, qreal opacit
+@@ -340,197 +402,6 @@
+     return QColor::fromRgbF(glyph.redF() * alpha + surface.redF() * (1.0 - alpha),
+                             glyph.greenF() * alpha + surface.greenF() * (1.0 - alpha),
                              glyph.blueF() * alpha + surface.blueF() * (1.0 - alpha));
- }
- 
+-}
+-
 -struct SvgGlyphInfo
 -{
 -    QColor color;
@@ -394,12 +396,10 @@ index 322e5ce..59f5d72 100644
 -        return svg.toUtf8();
 -    }
 -    return {};
--}
--
+ }
+ 
  QColor paletteGlyphColor(const QPalette &palette, const QColor &surface, qreal glyphOpacity)
- {
-     QColor best = palette.color(QPalette::ButtonText);
-@@ -580,8 +450,23 @@ QColor captionHoverBackground(const QPalette &palette, const QColor &surface, bo
+@@ -580,8 +451,23 @@
  
  QColor breezeCloseHoverColor(const QPalette &palette, const QColor &surface)
  {
@@ -425,7 +425,7 @@ index 322e5ce..59f5d72 100644
      if (!negative.isValid() || negative.alpha() == 0) {
          negative = palette.color(QPalette::BrightText);
      }
-@@ -706,31 +591,6 @@ bool paintThemeCaptionIcon(QPainter &painter,
+@@ -706,31 +592,6 @@
      return true;
  }
  
@@ -457,7 +457,7 @@ index 322e5ce..59f5d72 100644
  
  }
  
-@@ -746,6 +606,8 @@ CaptionButton::CaptionButton(Kind kind, QWidget *parent)
+@@ -746,6 +607,8 @@
      // for the same reason).
      setAttribute(Qt::WA_TranslucentBackground);
      setAttribute(Qt::WA_NoSystemBackground);
@@ -466,10 +466,23 @@ index 322e5ce..59f5d72 100644
      // Pinned explicitly rather than relying on the layout's trailing stretch to
      // absorb all extra space: under some layout/DPI conditions the button was
      // stretched wider than 46x32, which non-uniformly scales the SVG render and
-@@ -766,6 +628,10 @@ CaptionButton::CaptionButton(Kind kind, QWidget *parent)
+@@ -766,6 +629,23 @@
              reloadRenderer();
          }
      });
++    KDirWatch *const auroraeConfigWatch = KDirWatch::self();
++    connect(auroraeConfigWatch, &KDirWatch::dirty, this, &CaptionButton::scheduleAuroraeConfigReload);
++    connect(auroraeConfigWatch, &KDirWatch::created, this, &CaptionButton::scheduleAuroraeConfigReload);
++    connect(auroraeConfigWatch, &KDirWatch::deleted, this, &CaptionButton::scheduleAuroraeConfigReload);
++    m_auroraeConfigReloadTimer.setSingleShot(true);
++    m_auroraeConfigReloadTimer.setInterval(75);
++    connect(&m_auroraeConfigReloadTimer, &QTimer::timeout, this, [this]() {
++        if (!m_auroraeConfig || m_auroraeConfigPath.isEmpty()) {
++            return;
++        }
++        m_auroraeConfig->reparseConfiguration();
++        reloadRenderer();
++    });
 +    m_auroraeSizeWatcher = KConfigWatcher::create(KSharedConfig::openConfig(QStringLiteral("auroraerc")));
 +    connect(m_auroraeSizeWatcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &, const QByteArrayList &) {
 +        reloadRenderer();
@@ -477,13 +490,24 @@ index 322e5ce..59f5d72 100644
      connect(KIconLoader::global(), &KIconLoader::iconChanged, this, [this](int) {
          if (!m_renderer) {
              update();
-@@ -774,7 +640,12 @@ CaptionButton::CaptionButton(Kind kind, QWidget *parent)
+@@ -774,7 +654,23 @@
      reloadRenderer();
  }
  
 -CaptionButton::~CaptionButton() = default;
++void CaptionButton::scheduleAuroraeConfigReload(const QString &path)
++{
++    if (!m_auroraeConfigPath.isEmpty() && path == m_auroraeConfigPath) {
++        m_auroraeConfigReloadTimer.start();
++    }
++}
++
 +CaptionButton::~CaptionButton()
 +{
++    m_auroraeConfigReloadTimer.stop();
++    if (!m_auroraeConfigPath.isEmpty()) {
++        KDirWatch::self()->removeFile(m_auroraeConfigPath);
++    }
 +    if (m_auroraeGroupHoverFilterInstalled && qApp) {
 +        qApp->removeEventFilter(this);
 +    }
@@ -491,7 +515,7 @@ index 322e5ce..59f5d72 100644
  
  bool CaptionButton::event(QEvent *event)
  {
-@@ -798,11 +669,63 @@ bool CaptionButton::event(QEvent *event)
+@@ -798,11 +694,63 @@
      } else if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
          update();
      }
@@ -555,7 +579,7 @@ index 322e5ce..59f5d72 100644
      if (m_oxygenDecorationSelected) {
          return QSize(m_oxygenButtonSize, TitleBarMetrics::Height);
      }
-@@ -821,7 +744,7 @@ void CaptionButton::setMaximized(bool maximized)
+@@ -821,7 +769,7 @@
          return;
      }
      m_maximized = maximized;
@@ -564,7 +588,7 @@ index 322e5ce..59f5d72 100644
          reloadRenderer();
      }
  }
-@@ -839,6 +762,12 @@ void CaptionButton::reloadRenderer()
+@@ -839,6 +787,12 @@
  {
      const QSize previousSize = size();
      const bool previousBreezeMetrics = m_breezeDecorationSelected;
@@ -577,7 +601,7 @@ index 322e5ce..59f5d72 100644
      const bool previousOxygenMetrics = m_oxygenDecorationSelected;
      const int previousOxygenButtonSize = m_oxygenButtonSize;
      const int previousOxygenButtonSpacing = m_oxygenButtonSpacing;
-@@ -846,6 +775,41 @@ void CaptionButton::reloadRenderer()
+@@ -846,6 +800,57 @@
      const bool previousOxygenUseWindowColors = m_oxygenUseWindowColors;
      const DecorationTheme selectedDecoration = selectedDecorationTheme();
      m_auroraeDecorationSelected = !selectedDecoration.auroraeDirectory.isEmpty();
@@ -593,19 +617,35 @@ index 322e5ce..59f5d72 100644
 +        if (!m_auroraeButtonGroupHover) {
 +            m_auroraeParentHovered = false;
 +        }
-+        const QString configPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-+                                                           QStringLiteral("aurorae/themes/%1/%1rc").arg(selectedDecoration.auroraeDirectory));
++        QString configPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                    QStringLiteral("aurorae/themes/%1/%1rc").arg(selectedDecoration.auroraeDirectory));
++        // Keep watching a temporarily deleted file for this same decoration.
++        // KDirWatch can report its recreation, while locate() only returns files
++        // that currently exist.
++        if (configPath.isEmpty() && selectedDecoration.auroraeDirectory == m_auroraeConfigTheme) {
++            configPath = m_auroraeConfigPath;
++        }
 +        if (configPath != m_auroraeConfigPath) {
-+            m_auroraeConfigWatcher.reset();
++            if (!m_auroraeConfigPath.isEmpty()) {
++                KDirWatch::self()->removeFile(m_auroraeConfigPath);
++            }
++            m_auroraeConfigReloadTimer.stop();
 +            m_auroraeConfigPath = configPath;
++            m_auroraeConfigTheme = selectedDecoration.auroraeDirectory;
++            m_auroraeConfig = KSharedConfig::Ptr();
 +            if (!configPath.isEmpty()) {
-+                m_auroraeConfigWatcher = KConfigWatcher::create(KSharedConfig::openConfig(configPath));
-+                connect(m_auroraeConfigWatcher.data(), &KConfigWatcher::configChanged, this, &CaptionButton::reloadRenderer);
++                m_auroraeConfig = KSharedConfig::openConfig(configPath);
++                KDirWatch::self()->addFile(configPath);
 +            }
 +        }
 +    } else {
-+        m_auroraeConfigWatcher.reset();
++        if (!m_auroraeConfigPath.isEmpty()) {
++            KDirWatch::self()->removeFile(m_auroraeConfigPath);
++        }
++        m_auroraeConfigReloadTimer.stop();
++        m_auroraeConfig = KSharedConfig::Ptr();
 +        m_auroraeConfigPath.clear();
++        m_auroraeConfigTheme.clear();
 +        m_auroraeButtonWidth = 20;
 +        m_auroraeButtonHeight = 20;
 +        m_auroraeButtonMarginTop = 0;
@@ -619,7 +659,7 @@ index 322e5ce..59f5d72 100644
      m_breezeDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("breeze"), Qt::CaseInsensitive);
      m_oxygenDecorationSelected = !m_auroraeDecorationSelected && selectedDecoration.library.contains(QStringLiteral("oxygen"), Qt::CaseInsensitive);
      if (m_oxygenDecorationSelected) {
-@@ -857,38 +821,44 @@ void CaptionButton::reloadRenderer()
+@@ -857,38 +862,44 @@
      }
      QString path;
      if (!selectedDecoration.auroraeDirectory.isEmpty()) {
@@ -649,6 +689,7 @@ index 322e5ce..59f5d72 100644
 -                }
 -                update();
 -                return;
+-            }
 +        auto renderer = std::make_unique<KSvg::FrameSvg>();
 +        renderer->setImagePath(path);
 +        renderer->setElementPrefix(QStringLiteral("active"));
@@ -658,7 +699,7 @@ index 322e5ce..59f5d72 100644
 +            m_renderer = std::move(renderer);
 +            if (size() != sizeHint()) {
 +                setFixedSize(sizeHint());
-             }
++            }
 +            if (size() != previousSize || previousBreezeMetrics != m_breezeDecorationSelected
 +                || previousAuroraeMetrics != m_auroraeDecorationSelected
 +                || previousAuroraeButtonSize != QSize(m_auroraeButtonWidth, m_auroraeButtonHeight + m_auroraeButtonMarginTop)
@@ -686,13 +727,17 @@ index 322e5ce..59f5d72 100644
          || previousOxygenButtonSpacing != m_oxygenButtonSpacing || previousOxygenLeadingInset != m_oxygenLeadingInset
          || previousOxygenUseWindowColors != m_oxygenUseWindowColors) {
          Q_EMIT captionMetricsChanged();
-@@ -898,29 +868,83 @@ void CaptionButton::reloadRenderer()
+@@ -898,29 +909,83 @@
  
  QString CaptionButton::svgElementId() const
  {
 -    const QString state = isDown() ? QStringLiteral("pressed") : (underMouse() ? QStringLiteral("hover") : QStringLiteral("active"));
 -    if (m_windowActive) {
 -        return state + QStringLiteral("-center");
+-    }
+-    // The Aurorae element naming for the inactive-window case only has its own
+-    // "inactive-center" element for the plain state; hover/press still recolor.
+-    return (state == QStringLiteral("active")) ? QStringLiteral("inactive-center") : state + QStringLiteral("-inactive-center");
 +    if (!m_renderer || !m_renderer->isValid()) {
 +        return QStringLiteral("active-center");
 +    }
@@ -737,10 +782,7 @@ index 322e5ce..59f5d72 100644
 +        if (exists(QStringLiteral("deactivated"))) {
 +            return QStringLiteral("deactivated");
 +        }
-     }
--    // The Aurorae element naming for the inactive-window case only has its own
--    // "inactive-center" element for the plain state; hover/press still recolor.
--    return (state == QStringLiteral("active")) ? QStringLiteral("inactive-center") : state + QStringLiteral("-inactive-center");
++    }
 +    return exists(QStringLiteral("inactive")) ? QStringLiteral("inactive") : QStringLiteral("active");
  }
  
@@ -759,10 +801,10 @@ index 322e5ce..59f5d72 100644
      case QEvent::StyleChange:
 +    case QEvent::DevicePixelRatioChange:
          reloadRenderer();
-         break;
++        break;
 +    case QEvent::EnabledChange:
 +        update();
-+        break;
+         break;
      default:
          break;
      }
@@ -776,7 +818,7 @@ index 322e5ce..59f5d72 100644
  void CaptionButton::paintEvent(QPaintEvent *event)
  {
      Q_UNUSED(event)
-@@ -928,59 +952,15 @@ void CaptionButton::paintEvent(QPaintEvent *event)
+@@ -928,59 +993,15 @@
      painter.setRenderHint(QPainter::Antialiasing);
  
      bool rendered = false;
@@ -844,7 +886,7 @@ index 322e5ce..59f5d72 100644
          }
      }
      if (!rendered && m_oxygenDecorationSelected) {
-@@ -1020,28 +1000,33 @@ void CaptionButton::paintEvent(QPaintEvent *event)
+@@ -1020,28 +1041,33 @@
  
          QColor glyphSurface = titleBarSurface;
          QColor forcedGlyphColor;
@@ -883,7 +925,7 @@ index 322e5ce..59f5d72 100644
                      }
                  } else if (isDown()) {
                      hoverFill = KColorUtils::mix(titleBarSurface, titleBarText, 0.3);
-@@ -1057,6 +1042,7 @@ void CaptionButton::paintEvent(QPaintEvent *event)
+@@ -1057,6 +1083,7 @@
                  hoverFill = captionHoverBackground(palette(), titleBarSurface, isDown());
                  painter.fillRect(rect(), hoverFill);
              }
@@ -892,16 +934,17 @@ index 322e5ce..59f5d72 100644
          }
  
 diff --git a/src/widgets/KonsoleCaptionButton.h b/src/widgets/KonsoleCaptionButton.h
-index 520957b..3d4494e 100644
 --- a/src/widgets/KonsoleCaptionButton.h
 +++ b/src/widgets/KonsoleCaptionButton.h
-@@ -7,12 +7,14 @@
+@@ -7,12 +7,16 @@
  #define KONSOLE_CAPTION_BUTTON_H
  
  #include <QAbstractButton>
 -#include <QByteArray>
 +#include <QString>
++#include <QTimer>
  #include <KConfigWatcher>
++#include <KSharedConfig>
  
  #include <memory>
  
@@ -912,7 +955,7 @@ index 520957b..3d4494e 100644
  
  /**
   * A window caption button (close/minimize/maximize) that renders using the same
-@@ -45,6 +47,34 @@ public:
+@@ -45,6 +49,34 @@
      void setWindowActive(bool active);
  
      /** Whether the selected KWin decoration uses the compact Breeze button group. */
@@ -947,7 +990,7 @@ index 520957b..3d4494e 100644
      bool usesBreezeMetrics() const
      {
          return m_breezeDecorationSelected;
-@@ -70,17 +100,30 @@ Q_SIGNALS:
+@@ -70,17 +102,31 @@
  
  protected:
      bool event(QEvent *event) override;
@@ -960,6 +1003,7 @@ index 520957b..3d4494e 100644
 +    QRect auroraeButtonRect() const;
 +    void updateAuroraeGroupHover();
 +    void updateAuroraeGroupHoverFilter();
++    void scheduleAuroraeConfigReload(const QString &path);
      void reloadRenderer();
  
      Kind m_kind;
@@ -978,14 +1022,16 @@ index 520957b..3d4494e 100644
      bool m_breezeDecorationSelected = false;
      bool m_oxygenDecorationSelected = false;
      bool m_oxygenUseWindowColors = true;
-@@ -90,8 +133,10 @@ private:
+@@ -90,8 +136,12 @@
      int m_oxygenLeadingInset = 0;
      KConfigWatcher::Ptr m_kwinConfigWatcher;
      KConfigWatcher::Ptr m_oxygenConfigWatcher;
 -    QByteArray m_svgData;
 -    std::unique_ptr<QSvgRenderer> m_renderer;
-+    KConfigWatcher::Ptr m_auroraeConfigWatcher;
++    KSharedConfig::Ptr m_auroraeConfig;
 +    QString m_auroraeConfigPath;
++    QString m_auroraeConfigTheme;
++    QTimer m_auroraeConfigReloadTimer;
 +    KConfigWatcher::Ptr m_auroraeSizeWatcher;
 +    std::unique_ptr<KSvg::FrameSvg> m_renderer;
  };
