@@ -57,6 +57,8 @@ PATCHES=(
 	"${FILESDIR}/konsole-tabs-in-titlebar-26.12.patch"
 	"${FILESDIR}/konsole-titlebar-tests-26.12.patch"
 	"${FILESDIR}/konsole-caption-rendering-26.12.patch"
+	# Builds on the titlebar/caption widget tree and extends its ViewManager tests.
+	"${FILESDIR}/konsole-tab-transfer-26.12.patch"
 )
 
 src_prepare() {

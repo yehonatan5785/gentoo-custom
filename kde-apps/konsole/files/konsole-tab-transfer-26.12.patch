@@ -1,0 +1,342 @@
+--- a/src/Application.cpp
++++ b/src/Application.cpp
+@@ -138,0 +139,6 @@
++    connect(window->viewManager(),
++            &ViewManager::tabDetachRequested,
++            this,
++            [this, window](int index) {
++                detachTab(window, index);
++            });
+@@ -174,0 +181,29 @@
++}
++
++void Application::detachTab(MainWindow *currentWindow, int tabIndex)
++{
++    if (!currentWindow || !currentWindow->viewManager()) {
++        return;
++    }
++
++    auto *sourceContainer = currentWindow->viewManager()->activeContainer();
++    if (!sourceContainer || tabIndex < 0 || tabIndex >= sourceContainer->count()) {
++        return;
++    }
++
++    // Construct the destination first. A failed or rejected destination
++    // leaves the source tab and its sessions untouched.
++    MainWindow *destination = newMainWindow();
++    if (!destination) {
++        return;
++    }
++    destination->resize(currentWindow->size());
++    destination->move(QCursor::pos());
++
++    const bool moved = sourceContainer->moveTabToWindow(tabIndex, destination, -1);
++    if (!moved) {
++        delete destination;
++        return;
++    }
++
++    destination->show();
+--- a/src/Application.h
++++ b/src/Application.h
+@@ -63,0 +64 @@
++    void detachTab(MainWindow *currentWindow, int tabIndex);
+--- a/src/ViewManager.cpp
++++ b/src/ViewManager.cpp
+@@ -15,0 +16 @@
++#include <QMetaMethod>
+@@ -569,0 +571,10 @@
++    if (tabIdx < 0 || tabIdx >= _viewContainer->count()) {
++        return;
++    }
++    if (isSignalConnected(QMetaMethod::fromSignal(&ViewManager::tabDetachRequested))) {
++        Q_EMIT tabDetachRequested(tabIdx);
++        return;
++    }
++
++    // Keep the pre-existing in-process detachment path for ViewManager
++    // instances owned by KParts or tests without an Application window host.
+@@ -571 +582 @@
+-    QHash<TerminalDisplay *, Session *> detachedSessions = forgetAll(_viewContainer->viewSplitterAt(tabIdx));
++    QHash<TerminalDisplay *, Session *> detachedSessions = forgetAll(splitter);
+@@ -572,0 +584,19 @@
++}
++
++QHash<TerminalDisplay *, Session *> ViewManager::sessionsForSplitter(const ViewSplitter *splitter) const
++{
++    QHash<TerminalDisplay *, Session *> sessions;
++    if (!splitter) {
++        return sessions;
++    }
++
++    const auto displays = splitter->findChildren<TerminalDisplay *>();
++    sessions.reserve(displays.size());
++    for (TerminalDisplay *display : displays) {
++        const auto session = _sessionMap.value(display, nullptr);
++        if (!session) {
++            return {};
++        }
++        sessions.insert(display, session);
++    }
++    return sessions;
+--- a/src/ViewManager.h
++++ b/src/ViewManager.h
+@@ -196,0 +197 @@
++    QHash<TerminalDisplay *, Session *> sessionsForSplitter(const ViewSplitter *splitter) const;
+@@ -213,0 +215,3 @@
++
++    /** Requests a new window for the tab at @p index before its sessions are detached. */
++    void tabDetachRequested(int index);
+--- a/src/widgets/DetachableTabBar.cpp
++++ b/src/widgets/DetachableTabBar.cpp
+@@ -9,0 +10 @@
++#include "widgets/ViewSplitter.h"
+@@ -39,4 +40 @@
+-            if (tabBar->property("konsoleExternalDropIndex").isValid()) {
+-                tabBar->setProperty("konsoleExternalDropIndex", QVariant());
+-                tabBar->update();
+-            }
++            tabBar->setExternalDropIndex(-1);
+@@ -54 +52,2 @@
+-        if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
++        const bool keyEvent = event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride;
++        if (keyEvent && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+@@ -128,0 +128,12 @@
++void DetachableTabBar::setExternalDropIndex(int index)
++{
++    const QVariant nextIndex = index >= 0 ? QVariant(index) : QVariant();
++    const QVariant currentIndex = property("konsoleExternalDropIndex");
++    if (currentIndex == nextIndex) {
++        return;
++    }
++
++    setProperty("konsoleExternalDropIndex", nextIndex);
++    update();
++}
++
+@@ -162,0 +174,5 @@
++        auto *sourceContainer = window()->findChild<TabbedViewContainer *>();
++        QPointer<TabbedViewContainer> sourceContainerGuard(sourceContainer);
++        QPointer<ViewSplitter> draggedSplitter(sourceContainer && sourceIndex >= 0 && sourceIndex < sourceContainer->count()
++                                                   ? sourceContainer->viewSplitterAt(sourceIndex)
++                                                   : nullptr);
+@@ -173,0 +190,2 @@
++        // Parent the drag to the source tab bar so the Wayland backend uses
++        // this window's native surface when the pointer leaves the window.
+@@ -179 +197 @@
+-        QDrag drag(qApp);
++        QDrag drag(this);
+@@ -197,2 +215,6 @@
+-        const bool releasedOnDesktop = result == Qt::IgnoreAction && !cancelFilter.canceled
+-            && drag.target() == nullptr && qApp->topLevelAt(QCursor::pos()) == nullptr;
++        QWidget *dropWidget = qApp->topLevelAt(QCursor::pos());
++        QWidget *dropWindow = dropWidget ? dropWidget->window() : nullptr;
++        const bool unacceptedDrop = result == Qt::IgnoreAction && !cancelFilter.canceled;
++        const bool sourceStillHasTab = sourceContainerGuard && draggedSplitter
++            && sourceContainerGuard->indexOf(draggedSplitter.data()) >= 0;
++        QWidget *qtTargetWidget = qobject_cast<QWidget *>(drag.target());
+@@ -203 +225,18 @@
+-        if (releasedOnDesktop && sourceIndex >= 0 && sourceIndex < self->count()) {
++        if (unacceptedDrop && sourceStillHasTab && sourceIndex >= 0 && sourceIndex < self->count()) {
++            if (dropWindow && dropWindow != self->window()) {
++                // Some Wayland compositors do not route a drop between
++                // overlapping top-level surfaces. Only Konsole windows pass
++                // the later manager/container validation.
++                Q_EMIT self->moveTabToWindow(sourceIndex, dropWindow);
++            } else if (!dropWindow) {
++                // Escape is observed by DragCancelFilter. An unaccepted
++                // release outside this process becomes a detached window;
++                // Qt does not expose foreign Wayland drop targets here.
++                Q_EMIT self->detachTab(sourceIndex);
++            }
++        } else if (result != Qt::IgnoreAction && !cancelFilter.canceled && sourceStillHasTab
++                   && !qtTargetWidget && sourceIndex >= 0 && sourceIndex < self->count()) {
++            // Wayland can report a completed move from an external surface
++            // without exposing that foreign surface as QDrag::target(). If
++            // no same-process target removed the tab, complete the tear-off
++            // locally instead of leaving an accepted desktop drop inert.
+@@ -322,2 +361 @@
+-    setProperty("konsoleExternalDropIndex", insertionIndex);
+-    update();
++    setExternalDropIndex(insertionIndex);
+@@ -331,2 +369 @@
+-    setProperty("konsoleExternalDropIndex", QVariant());
+-    update();
++    setExternalDropIndex(-1);
+@@ -378,2 +415 @@
+-    setProperty("konsoleExternalDropIndex", QVariant());
+-    update();
++    setExternalDropIndex(-1);
+--- a/src/widgets/DetachableTabBar.h
++++ b/src/widgets/DetachableTabBar.h
+@@ -50,0 +51 @@
++    void setExternalDropIndex(int index);
+--- a/src/widgets/ExperimentalTitleBar.cpp
++++ b/src/widgets/ExperimentalTitleBar.cpp
+@@ -132,6 +131,0 @@
+-    void setExternalDropIndex(int index)
+-    {
+-        setProperty("konsoleExternalDropIndex", index);
+-        update();
+-    }
+-
+@@ -189,0 +184,4 @@
++        // Do this before the base handler: it can run QDrag::exec() and only
++        // return after the operation has completed. Updating the target after
++        // that would recreate an insertion marker after the drag cleanup.
++        updateExternalDropTarget(event->globalPosition().toPoint());
+@@ -197 +194,0 @@
+-            self->updateExternalDropTarget(event->globalPosition().toPoint());
+--- a/src/widgets/ViewContainer.cpp
++++ b/src/widgets/ViewContainer.cpp
+@@ -295,2 +294,0 @@
+-    QHash<TerminalDisplay *, Session *> sessionsMap = _connectedViewManager->forgetAll(splitter);
+-
+@@ -297,0 +296,14 @@
++    const auto sessionsMap = _connectedViewManager->sessionsForSplitter(splitter);
++    if (displays.isEmpty() || sessionsMap.size() != displays.size()) {
++        return false;
++    }
++    for (TerminalDisplay *terminal : displays) {
++        if (!sessionsMap.value(terminal)) {
++            return false;
++        }
++    }
++
++    // All destination and session checks are complete before the source
++    // manager disconnects anything. The same TerminalDisplay, Session and
++    // ViewSplitter objects are then adopted by the destination manager.
++    _connectedViewManager->forgetAll(splitter);
+@@ -299 +311 @@
+-        manager->attachView(terminal, sessionsMap[terminal]);
++        manager->attachView(terminal, sessionsMap.value(terminal));
+--- a/src/autotests/ViewManagerTest.cpp
++++ b/src/autotests/ViewManagerTest.cpp
+@@ -19,0 +20,2 @@
++#include "../terminalDisplay/TerminalDisplay.h"
++#include "../widgets/DetachableTabBar.h"
+@@ -20,0 +23,3 @@
++#include "../widgets/ViewSplitter.h"
++#include <QApplication>
++#include <QMimeData>
+@@ -170,0 +176,113 @@
++}
++
++void ViewManagerTest::testSameProcessTabTransferPreservesSplitSessions()
++{
++    MainWindow source;
++    MainWindow destination;
++    auto *sourceManager = source.viewManager();
++    auto *destinationManager = destination.viewManager();
++    auto *sourceContainer = sourceManager->activeContainer();
++    auto *destinationContainer = destinationManager->activeContainer();
++    auto *destinationTabBar = qobject_cast<DetachableTabBar *>(destinationContainer->tabBar());
++    QVERIFY(destinationTabBar);
++
++    Session *firstSession = sourceManager->createSession(ProfileManager::instance()->defaultProfile(), m_testDir->path());
++    TerminalDisplay *firstDisplay = sourceManager->createView(firstSession);
++    sourceContainer->addView(firstDisplay);
++    ViewSplitter *splitter = sourceContainer->viewSplitterAt(0);
++    QVERIFY(splitter);
++
++    Session *secondSession = sourceManager->createSession(ProfileManager::instance()->defaultProfile(), m_testDir->path());
++    TerminalDisplay *secondDisplay = sourceManager->createView(secondSession);
++    splitter->addTerminalDisplay(secondDisplay, Qt::Horizontal);
++    const int firstPid = firstSession->processId();
++    const int secondPid = secondSession->processId();
++    QVERIFY(firstPid > 0);
++    QVERIFY(secondPid > 0);
++
++    QMimeData mimeData;
++    mimeData.setData(QStringLiteral("konsole/tabbed_view"), QByteArray::number(qApp->applicationPid()));
++    mimeData.setData(QStringLiteral("konsole/tab_source_window"),
++                     QByteArray::number(reinterpret_cast<quintptr>(&source)));
++    mimeData.setData(QStringLiteral("konsole/tab_source_index"), QByteArrayLiteral("0"));
++
++    // The target has no tabs: this is the empty-titlebar insertion case.
++    QVERIFY(destinationTabBar->transferTabDrop(&mimeData, &destination, destinationContainer->count()));
++
++    QCOMPARE(sourceContainer->count(), 0);
++    QCOMPARE(destinationContainer->count(), 1);
++    QCOMPARE(destinationContainer->viewSplitterAt(0), splitter);
++    QCOMPARE(splitter->findChildren<TerminalDisplay *>().size(), 2);
++    QCOMPARE(destinationManager->sessions().size(), 2);
++    QVERIFY(destinationManager->sessions().contains(firstSession));
++    QVERIFY(destinationManager->sessions().contains(secondSession));
++    QCOMPARE(firstSession->processId(), firstPid);
++    QCOMPARE(secondSession->processId(), secondPid);
++    QVERIFY(firstSession->isRunning());
++    QVERIFY(secondSession->isRunning());
++}
++
++void ViewManagerTest::testRejectedTabTransferLeavesSourceUntouched()
++{
++    MainWindow source;
++    MainWindow destination;
++    auto *sourceManager = source.viewManager();
++    auto *sourceContainer = sourceManager->activeContainer();
++    auto *destinationTabBar = qobject_cast<DetachableTabBar *>(destination.viewManager()->activeContainer()->tabBar());
++    QVERIFY(destinationTabBar);
++
++    Session *session = sourceManager->createSession(ProfileManager::instance()->defaultProfile(), m_testDir->path());
++    TerminalDisplay *display = sourceManager->createView(session);
++    sourceContainer->addView(display);
++    ViewSplitter *splitter = sourceContainer->viewSplitterAt(0);
++
++    QMimeData mimeData;
++    mimeData.setData(QStringLiteral("konsole/tabbed_view"), QByteArray::number(qApp->applicationPid() + 1));
++    mimeData.setData(QStringLiteral("konsole/tab_source_window"),
++                     QByteArray::number(reinterpret_cast<quintptr>(&source)));
++    mimeData.setData(QStringLiteral("konsole/tab_source_index"), QByteArrayLiteral("0"));
++    QVERIFY(!destinationTabBar->transferTabDrop(&mimeData, &destination, 0));
++    QCOMPARE(sourceContainer->count(), 1);
++    QCOMPARE(sourceContainer->viewSplitterAt(0), splitter);
++    QCOMPARE(sourceManager->sessions().size(), 1);
++    QCOMPARE(sourceManager->sessions().first(), session);
++    QVERIFY(session->isRunning());
++
++    mimeData.setData(QStringLiteral("konsole/tabbed_view"), QByteArray::number(qApp->applicationPid()));
++    mimeData.setData(QStringLiteral("konsole/tab_source_index"), QByteArrayLiteral("9"));
++    QVERIFY(!destinationTabBar->transferTabDrop(&mimeData, &destination, 0));
++    QCOMPARE(sourceContainer->count(), 1);
++    QCOMPARE(sourceManager->sessions().first(), session);
++}
++
++void ViewManagerTest::testTabDetachmentRequestDoesNotDetachBeforeDestinationExists()
++{
++    MainWindow source;
++    auto *manager = source.viewManager();
++    auto *container = manager->activeContainer();
++    Session *session = manager->createSession(ProfileManager::instance()->defaultProfile(), m_testDir->path());
++    TerminalDisplay *display = manager->createView(session);
++    container->addView(display);
++
++    QSignalSpy detachRequests(manager, &ViewManager::tabDetachRequested);
++    manager->detachTab(0);
++
++    QCOMPARE(detachRequests.count(), 1);
++    QCOMPARE(detachRequests.constFirst().constFirst().toInt(), 0);
++    QCOMPARE(container->count(), 1);
++    QCOMPARE(manager->sessions().size(), 1);
++    QCOMPARE(manager->sessions().first(), session);
++    QVERIFY(session->isRunning());
++}
++
++void ViewManagerTest::testDropIndicatorClearsItsState()
++{
++    DetachableTabBar tabBar;
++    QVERIFY(!tabBar.property("konsoleExternalDropIndex").isValid());
++
++    tabBar.setExternalDropIndex(2);
++    QVERIFY(tabBar.property("konsoleExternalDropIndex").isValid());
++    QCOMPARE(tabBar.property("konsoleExternalDropIndex").toInt(), 2);
++
++    tabBar.setExternalDropIndex(-1);
++    QVERIFY(!tabBar.property("konsoleExternalDropIndex").isValid());
+--- a/src/autotests/ViewManagerTest.h
++++ b/src/autotests/ViewManagerTest.h
+@@ -24,0 +25,4 @@
++    void testSameProcessTabTransferPreservesSplitSessions();
++    void testRejectedTabTransferLeavesSourceUntouched();
++    void testTabDetachmentRequestDoesNotDetachBeforeDestinationExists();
++    void testDropIndicatorClearsItsState();
