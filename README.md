@@ -58,7 +58,7 @@ Features include:
 - Borderless rounded active tabs that connect to the terminal surface, with transparent inactive tabs and profile-derived surface shading.
 - Tab labels, close controls and overflow controls that maintain contrast from the active Konsole terminal profile, independently of the KDE colour scheme.
 - Compact tabs, overflow handling and animated reordering adapted to Konsole's existing session-backed tab model.
-- Tab detachment and cross-window transfers while preserving terminal sessions.
+- Desktop tab detachment and same-process cross-window transfers, preserving live terminal sessions, split views and their running commands. Cross-process transfer is not supported because Konsole sessions are owned by their original process.
 - A menu bar that shares the active terminal profile surface when shown in experimental titlebar mode.
 - Profile-aware support for terminal colours, background images, opacity and blur; opaque profiles remain opaque.
 - Decoration-aware caption controls for Frost Aurorae, Breeze and Oxygen, with left/right placement and native button metrics.

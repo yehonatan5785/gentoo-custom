@@ -10,7 +10,9 @@ The titlebar uses the same geometry as the customised Dolphin package: 40 px ove
 
 The titlebar follows terminal profile foreground/background colours, opacity, and background images. The menu bar uses the same profile surface when shown in experimental mode. Opaque profiles stay opaque. Profile changes refresh the titlebar foreground, surface and menu presentation.
 
-Tab reordering, overflow, closing, detachment and cross-window transfers use Konsole's existing session-backed tab model. Existing terminal sessions remain associated with their tabs during supported transfers.
+Tab reordering, overflow and closing use Konsole's existing session-backed tab model. Dragging a tab onto the desktop creates another Konsole window, and dragging between windows in the same Konsole process transfers the existing tab and its live terminal sessions. Split views and their running commands, working directories and scrollback move with the tab. The insertion marker clears after a completed or cancelled drag.
+
+Cross-process tab transfer is not supported. Terminal sessions and their PTY-backed views are owned by the source Konsole process; transferring them to another process would require a separate session-broker architecture. A desktop detachment creates a new window in the same process, so it does not have this limitation.
 
 Caption buttons follow the selected KWin decoration where supported: Aurorae assets are used for Frost decorations, while Breeze and Oxygen use their decoration-specific rendering and metrics. Button placement and traditional titlebar mode remain available through Konsole's existing settings.
 
