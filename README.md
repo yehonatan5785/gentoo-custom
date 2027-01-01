@@ -27,7 +27,8 @@ Features include:
 - Writing disk images directly to USB storage devices.
 - Byte-for-byte verification of the written image.
 - Progress and status feedback during writing, flushing and verification.
-- A custom frameless window with integrated window controls.
+- A custom 40 px titlebar with decoration-aware Frost/Aurorae, Breeze and Oxygen caption controls, rounded corners and supported blur integration.
+- Optional process-local Frost activation and enhanced Kvantum integration. Both USE flags are default-off; see [`app-misc/flashlark/README.md`](app-misc/flashlark/README.md).
 
 **Important:** Writing an image to a USB device overwrites its existing contents. Always verify the selected target device and back up any files you need before writing.
 
@@ -144,12 +145,14 @@ Check the available package versions:
 
 ```bash
 emerge -pv app-misc/batchlark::gentoo-custom
-emerge -pv app-misc/flashlark::gentoo-custom
+emerge -pv '=app-misc/flashlark-0.1-r1::gentoo-custom'
 ```
 
 If Portage requests acceptance of an unstable keyword, review the proposed package-specific keyword changes before proceeding. Batchlark and Flashlark can be installed individually or together.
 
 Batchlark's `frost` and `kvantum` USE flags are default-off. `frost` activates the installed Frost theme only in Batchlark and pulls in `x11-themes/frost-theme[kvantum]`. `kvantum` selects the enhanced Kvantum blur-owner capability without installing Frost. Enabling both provides local Frost activation and enhanced blur support; leaving both disabled adds neither dependency. Configure them per package in `/etc/portage/package.use` if needed.
+
+Flashlark's `frost` and `kvantum` USE flags are default-off. `frost` installs Frost assets and activates paired Frost in Flashlark only; the current `frost-theme[kvantum]` dependency also pulls in enhanced Kvantum for the paired style assets. `kvantum` requests enhanced Kvantum without installing Frost. With both disabled, Flashlark uses the normal system style and theme without either dependency. To opt out of the app-local Frost selection for one run, use `FROST_KVANTUM_THEME=system flashlark`. The detailed requirements and safety behavior are documented in [`app-misc/flashlark/README.md`](app-misc/flashlark/README.md).
 
 Install Batchlark:
 
@@ -160,7 +163,7 @@ sudo emerge -av app-misc/batchlark::gentoo-custom
 Install Flashlark:
 
 ```bash
-sudo emerge -av app-misc/flashlark::gentoo-custom
+sudo emerge -av '=app-misc/flashlark-0.1-r1::gentoo-custom'
 ```
 
 ## Install customised Dolphin

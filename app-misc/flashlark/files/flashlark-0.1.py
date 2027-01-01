@@ -286,6 +286,21 @@ def gui():
         import sysconfig
         sys.path.append(sysconfig.get_path('purelib'))
         from flashlark_frameless import apply_user_qt_style, install_frameless_titlebar
+    try:
+        from flashlark_frost_activation import (
+            finish_process_local_frost,
+            prepare_process_local_frost,
+            process_local_kvantum_theme,
+        )
+    except ImportError:
+        def prepare_process_local_frost():
+            return None
+
+        def finish_process_local_frost(_state):
+            return None
+
+        def process_local_kvantum_theme():
+            return None
 
     class ActivityGraph(QWidget):
         def __init__(self):
@@ -599,9 +614,14 @@ def gui():
             else:
                 event.accept()
 
+    frost_activation = prepare_process_local_frost()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    process_theme = process_local_kvantum_theme()
+    if process_theme:
+        app.setProperty('FlashLark.ProcessLocalKvantumTheme', process_theme)
     apply_user_qt_style(app)
+    finish_process_local_frost(frost_activation)
     window = Window()
     window.show()
     sys.exit(app.exec())

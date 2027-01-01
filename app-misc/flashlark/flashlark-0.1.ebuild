@@ -12,6 +12,7 @@ SLOT="0"
 KEYWORDS="~amd64"
 
 REQUIRED_USE="${PYTHON_REQUIRED_USE}"
+IUSE="frost"
 
 DEPEND="
     dev-qt/qtbase:6=[gui,widgets]
@@ -20,6 +21,7 @@ DEPEND="
 
 RDEPEND="
     ${DEPEND}
+    frost? ( x11-themes/frost-theme[kvantum] )
     ${PYTHON_DEPS}
     $(python_gen_cond_dep '
         dev-python/pyside:6[core,gui,svg,widgets,${PYTHON_USEDEP}]
@@ -51,6 +53,9 @@ src_install() {
     python_newscript "${FILESDIR}/${P}.py" "${PN}"
     insinto "$(python_get_sitedir)"
     doins "${FILESDIR}/flashlark_frameless.py"
+    if use frost; then
+        doins "${FILESDIR}/flashlark_frost_activation.py"
+    fi
     python_optimize
     doins "${T}/libflashlark_kwin_blur.so"
     domenu "${FILESDIR}/${PN}.desktop"

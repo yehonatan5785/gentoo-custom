@@ -20,6 +20,75 @@ frameless_spec = importlib.util.spec_from_file_location(
 frameless = importlib.util.module_from_spec(frameless_spec)
 sys.modules['flashlark_frameless'] = frameless
 frameless_spec.loader.exec_module(frameless)
+frost_spec = importlib.util.spec_from_file_location(
+    'flashlark_frost_activation', Path(__file__).with_name('flashlark_frost_activation.py'))
+frost_activation = importlib.util.module_from_spec(frost_spec)
+frost_spec.loader.exec_module(frost_activation)
+
+
+class FrostActivationTests(unittest.TestCase):
+    def test_default_activates_paired_frost_and_restores_environment(self):
+        with patch.dict(os.environ, {}, clear=True):
+            state = frost_activation.prepare_process_local_frost()
+            self.assertEqual(os.environ.get('QT_STYLE_OVERRIDE'), 'kvantum')
+            self.assertEqual(os.environ.get('KVANTUM_THEME_DEFAULT'), 'Frost')
+            frost_activation.finish_process_local_frost(state)
+            self.assertNotIn('KVANTUM_THEME_DEFAULT', os.environ)
+            self.assertNotIn('QT_STYLE_OVERRIDE', os.environ)
+
+    def test_explicit_theme_is_consumed_and_prior_style_restored(self):
+        with patch.dict(os.environ, {
+            'FROST_KVANTUM_THEME': 'FrostLight',
+            'QT_STYLE_OVERRIDE': 'oxygen',
+        }, clear=False):
+            state = frost_activation.prepare_process_local_frost()
+            self.assertEqual(os.environ.get('QT_STYLE_OVERRIDE'), 'kvantum')
+            self.assertEqual(os.environ.get('KVANTUM_THEME_OVERRIDE'), 'FrostLight')
+            frost_activation.finish_process_local_frost(state)
+            self.assertNotIn('FROST_KVANTUM_THEME', os.environ)
+            self.assertNotIn('KVANTUM_THEME_OVERRIDE', os.environ)
+            self.assertEqual(os.environ.get('QT_STYLE_OVERRIDE'), 'oxygen')
+
+    def test_system_opt_out_leaves_system_style_alone(self):
+        with patch.dict(os.environ, {
+            'FROST_KVANTUM_THEME': 'system',
+            'QT_STYLE_OVERRIDE': 'oxygen',
+        }, clear=False):
+            state = frost_activation.prepare_process_local_frost()
+            self.assertIsNone(state)
+            self.assertNotIn('FROST_KVANTUM_THEME', os.environ)
+            self.assertEqual(os.environ.get('QT_STYLE_OVERRIDE'), 'oxygen')
+
+
+class DecorationMetricTests(unittest.TestCase):
+    def test_aurorae_per_button_widths_and_spacing_are_respected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / 'Expose' / 'Expose rc'
+            config.parent.mkdir()
+            config.write_text(
+                '[Layout]\nButtonWidth=20\nButtonWidthClose=23\n'
+                'ButtonWidthMinimize=19\nButtonWidthMaximizeRestore=21\n'
+                'ButtonHeight=22\nTitleEdgeTop=4\nButtonMarginTop=1\n'
+                'TitleEdgeLeft=6\nTitleEdgeRight=7\nButtonSpacing=3\n',
+                encoding='utf-8')
+            auroraerc = Path(temporary) / 'auroraerc'
+            auroraerc.write_text('[Expose]\nButtonSize=1\n', encoding='utf-8')
+
+            close = frameless._read_aurorae_metrics(
+                'Expose', 'close', config_path=str(config),
+                auroraerc_path=str(auroraerc), dpi_scale=1.0)
+            minimize = frameless._read_aurorae_metrics(
+                'Expose', 'minimize', config_path=str(config),
+                auroraerc_path=str(auroraerc), dpi_scale=1.0)
+            maximize = frameless._read_aurorae_metrics(
+                'Expose', 'maximize', config_path=str(config),
+                auroraerc_path=str(auroraerc), dpi_scale=1.0)
+            self.assertEqual([close['width'], minimize['width'], maximize['width']],
+                             [23, 19, 21])
+            self.assertEqual(close['height'], 22)
+            self.assertEqual(close['margin_top'], 5)
+            self.assertEqual(close['spacing'], 3)
+            self.assertEqual((close['leading_inset'], close['trailing_inset']), (6, 7))
 
 class SafetyTests(unittest.TestCase):
     def setUp(self):
@@ -179,6 +248,12 @@ class WindowLifecycleTests(unittest.TestCase):
         self.assertIn('window', captured, 'Flashlark window was not created')
         window = captured['window']
         app = QApplication.instance()
+        from shiboken6 import getCppPointer
+        # The blur bridge crosses from Python to KWindowEffects using the
+        # binding's supported QWidget pointer API (not SIP/PyQt internals).
+        native_pointers = getCppPointer(window)
+        self.assertEqual(len(native_pointers), 1)
+        self.assertGreater(native_pointers[0], 0)
         for _ in range(5):
             app.processEvents()
         self.assertTrue(window.isVisible(), 'Flashlark hid after its initial show()')
@@ -191,7 +266,8 @@ class WindowLifecycleTests(unittest.TestCase):
         titlebar = window.findChild(QWidget, 'flashlarkTitleBar')
         title = window.findChild(QLabel, 'framelessWindowTitle')
         self.assertIsNotNone(titlebar)
-        self.assertEqual(titlebar.height(), 32)
+        # BatchLark and FlashLark share the approved 40 px titlebar geometry.
+        self.assertEqual(titlebar.height(), 40)
         self.assertEqual(title.text(), 'Flashlark — USB Image Writer')
         for name in ('captionClose', 'captionMinimize', 'captionMaximizeRestore'):
             button = window.findChild(QAbstractButton, name)
@@ -202,8 +278,12 @@ class WindowLifecycleTests(unittest.TestCase):
         close_button = window.findChild(QAbstractButton, 'captionClose')
         minimize_button = window.findChild(QAbstractButton, 'captionMinimize')
         maximize_button = window.findChild(QAbstractButton, 'captionMaximizeRestore')
-        self.assertLess(close_button.x(), minimize_button.x())
-        self.assertLess(minimize_button.x(), maximize_button.x())
+        # Controls may be split between KWin's left and right groups. Compare
+        # their actual titlebar coordinates rather than their group-local x.
+        self.assertLess(close_button.mapTo(titlebar, close_button.rect().topLeft()).x(),
+                        minimize_button.mapTo(titlebar, minimize_button.rect().topLeft()).x())
+        self.assertLess(minimize_button.mapTo(titlebar, minimize_button.rect().topLeft()).x(),
+                        maximize_button.mapTo(titlebar, maximize_button.rect().topLeft()).x())
         self.assertTrue(window.testAttribute(__import__('PySide6').QtCore.Qt.WidgetAttribute.WA_TranslucentBackground))
         self.assertEqual(window.centralWidget().objectName(), 'flashlarkTitleBarHost')
         self.assertFalse(window.centralWidget().autoFillBackground())
