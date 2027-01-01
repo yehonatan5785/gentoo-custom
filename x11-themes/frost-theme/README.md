@@ -19,6 +19,25 @@ originality or establishes exclusive copyright ownership. The files carry no
 separate third-party attribution or provenance information beyond the Aurorae
 license metadata and the Kvantum author fields.
 
+## Aurorae button-side variants
+
+The Frost window decorations include separate left- and right-button variants.
+In System Settings → Window Management → Window Decorations, choose **Frost
+Light (Left Buttons)** or **Frost Dark (Left Buttons)** when the titlebar
+buttons belong on the left. Choose **Frost Light** or **Frost Dark** for the
+right-button variants. Moving the button order to the left does not
+automatically switch the Aurorae SVG theme; select the matching decoration
+variant as well. Dolphin, Konsole, and other custom titlebars follow the
+resolved KWin decoration and use its corresponding assets.
+
+The light and dark decoration variants also contain different glyph and state
+colours. Pair Frost Light (Left Buttons) with a light application titlebar and
+Frost Dark (Left Buttons) with a dark application titlebar. A deliberately
+mixed light-decoration/dark-titlebar (or dark-decoration/light-titlebar)
+combination can make idle caption glyphs hard to see because decoration assets
+retain their own colours. Applications do not recolour Aurorae artwork to
+compensate for a mismatched decoration and surface palette.
+
 ## Optional Kvantum styles
 
 The `kvantum` USE flag controls installation of the Kvantum theme files and the
