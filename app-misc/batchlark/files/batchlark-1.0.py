@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, QThread, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent, QIcon
+from PyQt6.QtGui import QAction, QDesktopServices, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication, QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
@@ -20,6 +20,22 @@ from PyQt6.QtWidgets import (
     QStyle, QVBoxLayout, QWidget,
 )
 from batchlark_frameless import install_frameless_titlebar
+
+try:
+    from batchlark_frost_activation import (
+        finish_process_local_frost,
+        prepare_process_local_frost,
+        process_local_kvantum_theme,
+    )
+except ModuleNotFoundError:
+    def prepare_process_local_frost():
+        return None
+
+    def finish_process_local_frost(_state):
+        return None
+
+    def process_local_kvantum_theme():
+        return None
 
 APP_NAME = "Batchlark"
 APP_DESCRIPTION = "Batch document, media and image converter"
@@ -42,6 +58,11 @@ VIDEO_TYPES = {
     ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".mpeg", ".mpg",
     ".wmv", ".flv", ".ts", ".mts", ".m2ts", ".3gp", ".ogv",
 }
+AUDIO_TYPES = {
+    ".wma", ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".opus",
+    ".oga", ".aif", ".aiff", ".ac3",
+}
+MEDIA_INPUT_TYPES = VIDEO_TYPES | AUDIO_TYPES
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".bmp", ".gif"}
 IMAGE_FORMATS = {
     "PNG": ".png", "JPEG": ".jpg", "WebP": ".webp", "AVIF": ".avif",
@@ -55,6 +76,25 @@ AUDIO_FORMATS = {
     "WAV (uncompressed)": (".wav", ["-c:a", "pcm_s16le"]),
 }
 BITRATES = {"High — 320 kbps": "320k", "Balanced — 192 kbps": "192k", "Compact — 128 kbps": "128k"}
+
+
+def audio_conversion_command(source: Path, output: Path, format_name: str,
+                             quality_name: str, ffmpeg: str = "ffmpeg") -> list[str]:
+    """Build a metadata-preserving audio extraction/transcode command."""
+    extension, codec_args = AUDIO_FORMATS[format_name]
+    quality_args = [] if format_name in {"FLAC (lossless)", "WAV (uncompressed)"} else [
+        "-b:a", BITRATES[quality_name]
+    ]
+    return [ffmpeg, "-hide_banner", "-loglevel", "error", "-progress", "pipe:1",
+            "-nostats", "-y", "-i", str(source), "-map", "0:a:0", "-vn",
+            "-map_metadata", "0", "-map_metadata:s:a:0", "0:s:a:0",
+            "-map_chapters", "0"] + codec_args + quality_args + [str(output)]
+
+
+def output_overwrites_input(sources: list[Path], outputs: list[Path]) -> bool:
+    """Guard against any queued source resolving to an output path."""
+    source_paths = {source.resolve() for source in sources}
+    return any(output.resolve() in source_paths for output in outputs)
 
 
 def imagemagick_command() -> str | None:
@@ -167,6 +207,8 @@ class BatchWorker(QThread):
                 if not self.cancelled:
                     self.job_failed.emit(index, str(error))
             finally:
+                if self.process and self.process.stdout:
+                    self.process.stdout.close()
                 self.process = None
         self.batch_finished.emit(self.cancelled)
 
@@ -214,6 +256,7 @@ class HomePage(QWidget):
     image_requested = pyqtSignal()
     ocr_requested = pyqtSignal()
     requirements_requested = pyqtSignal()
+    quit_requested = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -232,7 +275,7 @@ class HomePage(QWidget):
         cards = QGridLayout()
         cards.setSpacing(16)
         self.document_card = self.card("Document Converter", "Convert between document formats", "x-office-document")
-        self.media_card = self.card("Video to Audio", "Batch-extract audio with FFmpeg", "audio-x-generic")
+        self.media_card = self.card("Audio Converter", "Convert audio files and extract audio from videos.", "audio-x-generic")
         self.image_card = self.card("Image Converter", "Batch-convert and resize images", "image-x-generic")
         self.ocr_card = self.card("Searchable PDF (OCR)", "Recognise text in scanned PDFs", "application-pdf")
         self.document_card.clicked.connect(self.document_requested)
@@ -243,12 +286,22 @@ class HomePage(QWidget):
         cards.addWidget(self.media_card, 0, 1)
         cards.addWidget(self.image_card, 1, 0)
         cards.addWidget(self.ocr_card, 1, 1)
+        cards.setColumnStretch(0, 1)
+        cards.setColumnStretch(1, 1)
         requirements = QPushButton("Requirements")
         requirements.setIcon(QIcon.fromTheme("preferences-system"))
         requirements.setMinimumSize(270, 125)
         requirements.clicked.connect(self.requirements_requested)
         cards.addWidget(requirements, 2, 0, 1, 2)
         layout.addLayout(cards)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        self.quit_button = QPushButton("Quit")
+        self.quit_button.setObjectName("homeQuitButton")
+        self.quit_button.setIcon(QIcon.fromTheme("application-exit"))
+        self.quit_button.clicked.connect(self.quit_requested)
+        actions.addWidget(self.quit_button)
+        layout.addLayout(actions)
         layout.addStretch()
         self.update_status()
 
@@ -281,8 +334,8 @@ class RequirementsPage(QWidget):
     finished = pyqtSignal()
 
     REQUIREMENTS = (
-        ("FFmpeg", "ffmpeg", "media-video/ffmpeg", "Video-to-audio conversion"),
-        ("FFprobe", "ffprobe", "media-video/ffmpeg", "Media duration and progress"),
+        ("FFmpeg", "ffmpeg", "media-video/ffmpeg", "Audio conversion and video audio extraction"),
+        ("FFprobe", "ffprobe", "media-video/ffmpeg", "Optional media duration and progress estimates"),
         ("Pandoc", "pandoc", "app-text/pandoc", "ODT text extraction"),
         ("pdftotext", "pdftotext", "app-text/poppler", "PDF text extraction"),
         ("LibreOffice", "libreoffice", "app-office/libreoffice", "Document-to-PDF conversion"),
@@ -536,9 +589,7 @@ class QueuePage(QWidget):
                 QMessageBox.critical(self, "Cannot create output folder", str(error))
                 return False
         outputs = [self.output_for(source, extension) for source in self.sources]
-        input_paths = {source.resolve() for source in self.sources}
-        same_as_source = [output for output in outputs if output.resolve() in input_paths]
-        if same_as_source:
+        if output_overwrites_input(self.sources, outputs):
             QMessageBox.warning(
                 self, "Output matches input",
                 "An output would overwrite a queued source file. Choose another format "
@@ -817,7 +868,7 @@ class OCRPage(QueuePage):
 
 class MediaPage(QueuePage):
     def __init__(self, settings: QSettings):
-        super().__init__(settings, "Video to Audio", "Extract audio from one or many videos using FFmpeg.", VIDEO_TYPES, "Drop video files here")
+        super().__init__(settings, "Audio Converter", "Convert audio files and extract audio from videos.", MEDIA_INPUT_TYPES, "Drop audio or video files")
         options = QHBoxLayout()
         options.addWidget(QLabel("Audio format"))
         self.format_combo = QComboBox()
@@ -831,13 +882,17 @@ class MediaPage(QueuePage):
         self.quality_combo.setCurrentText(settings.value("audioQuality", "High — 320 kbps", str))
         options.addWidget(self.quality_combo, 1)
         self.layout.addLayout(options)
-        self.add_footer("Extract Audio Queue")
+        self.add_footer("Convert Audio Queue")
         self.format_changed(self.format_combo.currentText())
         if not shutil.which("ffmpeg"):
             self.status.setText("Missing: ffmpeg")
 
     def browse_inputs(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Select videos", self.last_directory(), "Video files (*.mp4 *.mkv *.webm *.avi *.mov *.m4v *.mpeg *.mpg *.wmv *.flv *.ts *.mts *.m2ts *.3gp *.ogv);;All files (*)")
+        patterns = " ".join(f"*{extension}" for extension in sorted(MEDIA_INPUT_TYPES))
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Select audio or video files", self.last_directory(),
+            f"Supported media ({patterns});;All files (*)",
+        )
         self.add_paths(paths)
 
     def format_changed(self, name: str) -> None:
@@ -851,7 +906,7 @@ class MediaPage(QueuePage):
                 capture_output=True, text=True, timeout=15,
             )
             return float(result.stdout.strip()) if result.returncode == 0 else 0.0
-        except (ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             return 0.0
 
     def convert(self) -> None:
@@ -859,14 +914,14 @@ class MediaPage(QueuePage):
             QMessageBox.critical(self, "FFmpeg unavailable", "Install media-video/ffmpeg before converting.")
             return
         format_name = self.format_combo.currentText()
-        extension, codec_args = AUDIO_FORMATS[format_name]
+        extension = AUDIO_FORMATS[format_name][0]
         if not self.prepare_outputs(extension):
             return
-        quality_args = [] if format_name in {"FLAC (lossless)", "WAV (uncompressed)"} else ["-b:a", BITRATES[self.quality_combo.currentText()]]
         jobs = []
         for source in self.sources:
             output = self.output_for(source, extension)
-            command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", "-y", "-i", str(source), "-map", "0:a:0", "-vn"] + codec_args + quality_args + [str(output)]
+            command = audio_conversion_command(source, output, format_name,
+                                               self.quality_combo.currentText())
             jobs.append(Job(source, output, command, self.duration(source)))
         self.settings.setValue("audioFormat", format_name)
         self.settings.setValue("audioQuality", self.quality_combo.currentText())
@@ -1001,13 +1056,20 @@ class ImagePage(QueuePage):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, settings_file: str | None = None) -> None:
         super().__init__()
         # Keep the original namespace so upgrades retain preferences and first-run state.
-        self.settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
+        self.settings = (QSettings(settings_file, QSettings.Format.IniFormat) if settings_file
+                         else QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION))
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon.fromTheme("applications-multimedia"))
         self.setMinimumSize(880, 700)
+        self.quit_action = QAction("Quit", self)
+        self.quit_action.setObjectName("batchlarkQuitAction")
+        self.quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        self.quit_action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.quit_action.triggered.connect(self.close)
+        self.addAction(self.quit_action)
         self.pages = QStackedWidget()
         self.setCentralWidget(self.pages)
         install_frameless_titlebar(self, APP_NAME)
@@ -1024,6 +1086,7 @@ class MainWindow(QMainWindow):
         self.home.image_requested.connect(lambda: self.pages.setCurrentWidget(self.image))
         self.home.ocr_requested.connect(lambda: self.pages.setCurrentWidget(self.ocr))
         self.home.requirements_requested.connect(self.show_requirements)
+        self.home.quit_requested.connect(self.close)
         self.document.back_requested.connect(self.show_home)
         self.media.back_requested.connect(self.show_home)
         self.image.back_requested.connect(self.show_home)
@@ -1055,22 +1118,28 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
+    frost_activation = prepare_process_local_frost()
     app = QApplication(sys.argv)
+    process_theme = process_local_kvantum_theme()
+    if process_theme:
+        app.setProperty("BatchLark.ProcessLocalKvantumTheme", process_theme)
+    finish_process_local_frost(frost_activation)
     app.setApplicationName(EXECUTABLE_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(SETTINGS_ORGANIZATION)
     app.setDesktopFileName(DESKTOP_FILE_NAME)
-    window = MainWindow()
+    settings_file = os.environ.pop('BATCHLARK_SETTINGS_FILE', None)
+    window = MainWindow(settings_file)
     window.show()
     arguments = [Path(arg) for arg in sys.argv[1:]]
     documents = [str(path) for path in arguments if path.suffix.lower() in DOCUMENT_TYPES]
-    videos = [str(path) for path in arguments if path.suffix.lower() in VIDEO_TYPES]
+    media = [str(path) for path in arguments if path.suffix.lower() in MEDIA_INPUT_TYPES]
     images = [str(path) for path in arguments if path.suffix.lower() in IMAGE_TYPES]
     if documents:
         window.document.add_paths(documents)
         window.pages.setCurrentWidget(window.document)
-    elif videos:
-        window.media.add_paths(videos)
+    elif media:
+        window.media.add_paths(media)
         window.pages.setCurrentWidget(window.media)
     elif images:
         window.image.add_paths(images)

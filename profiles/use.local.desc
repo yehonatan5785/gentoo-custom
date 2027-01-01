@@ -1,3 +1,5 @@
+app-misc/batchlark:frost - Activate Frost locally in BatchLark without changing global KDE settings
+app-misc/batchlark:kvantum - Enable BatchLark's rounded blur-region integration with enhanced Kvantum
 kde-apps/dolphin:frost - Activate Frost locally in Dolphin without changing global KDE settings
 kde-apps/konsole:frost - Activate Frost locally in Konsole without changing global KDE settings
 kde-apps/konsole:kvantum - Use enhanced Kvantum blur-region ownership for experimental titlebar tabs

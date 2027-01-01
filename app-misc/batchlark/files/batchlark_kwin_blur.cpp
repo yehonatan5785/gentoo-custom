@@ -1,8 +1,12 @@
 /* Small ABI bridge to KDE's supported blur-behind API for PyQt6. */
 #include <KWindowEffects>
+#include <KSvg/FrameSvg>
 
+#include <QImage>
+#include <QPainter>
 #include <QPainterPath>
 #include <QRegion>
+#include <QString>
 #include <QWidget>
 
 extern "C" bool batchlark_initialize_effects()
@@ -36,5 +40,36 @@ extern "C" bool batchlark_set_blur(void *widgetPointer, bool enabled, int radius
     KWindowEffects::enableBlurBehind(widget->windowHandle(), enabled, region);
     // True means KWindowEffects accepted the request into its per-window
     // state; it does not mean the compositor has rendered the effect yet.
+    return true;
+}
+
+extern "C" bool batchlark_render_aurorae_frame(const char *svgPath,
+                                                const char *elementPrefix,
+                                                int pixelWidth,
+                                                int pixelHeight,
+                                                int bytesPerLine,
+                                                double devicePixelRatio,
+                                                unsigned char *pixels)
+{
+    if (!svgPath || !elementPrefix || !pixels || pixelWidth <= 0 || pixelHeight <= 0 || bytesPerLine <= 0
+        || devicePixelRatio <= 0.0) {
+        return false;
+    }
+
+    QImage image(pixels, pixelWidth, pixelHeight, bytesPerLine, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(devicePixelRatio);
+    image.fill(Qt::transparent);
+
+    KSvg::FrameSvg renderer;
+    renderer.setImagePath(QString::fromUtf8(svgPath));
+    renderer.setDevicePixelRatio(devicePixelRatio);
+    renderer.setElementPrefix(QString::fromUtf8(elementPrefix));
+    if (!renderer.isValid() || !renderer.hasElementPrefix(QString::fromUtf8(elementPrefix))) {
+        return false;
+    }
+
+    renderer.resizeFrame(QSizeF(pixelWidth / devicePixelRatio, pixelHeight / devicePixelRatio));
+    QPainter painter(&image);
+    renderer.paintFrame(&painter);
     return true;
 }

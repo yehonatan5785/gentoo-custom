@@ -2,9 +2,11 @@
 <!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
 <pkgmetadata>
     <longdescription lang="en">
-        Batchlark is a graphical batch document, media and image converter
-        written in Python using PyQt6. It provides a unified interface to
-        multiple external conversion tools and automatically detects
-        available conversion backends.
+        Batchlark is a graphical batch document, audio, video and image
+        converter written in Python using PyQt6. It provides a unified
+        interface to multiple external conversion tools and automatically
+        detects available conversion backends. Its optional custom titlebar
+        follows the active KDE window decoration and can use process-local
+        Frost styling and enhanced Kvantum blur management.
     </longdescription>
 </pkgmetadata>

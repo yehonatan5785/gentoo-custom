@@ -8,13 +8,15 @@ The overlay includes **Batchlark** and **Flashlark**, two applications developed
 
 ### `app-misc/batchlark`
 
-Batchlark is a graphical batch converter for documents, media and images, written in Python using PyQt6.
+Batchlark is a PyQt6 graphical batch converter for documents, audio, video and images, with OCR for scanned PDFs.
 
 Features include:
 
-- Batch conversion of multiple files through a single desktop interface.
-- A custom frameless window with integrated window controls.
-- Native KWin background blur integration on supported KDE Plasma configurations.
+- Document, image and OCR workflows through the available conversion tools.
+- Audio conversion and audio extraction from videos through FFmpeg. Audio and video files can be mixed in one queue; common inputs include WMA, MP3, WAV, FLAC, AAC, M4A, OGG and Opus.
+- Output format and quality controls, metadata preservation where supported, progress reporting, cancellation, and per-file failure handling.
+- A custom 40 px titlebar with decoration-aware Frost/Aurorae, Breeze and Oxygen caption controls, rounded corners and supported blur integration.
+- Optional process-local Frost activation and enhanced Kvantum integration. Both USE flags are default-off; see [`app-misc/batchlark/README.md`](app-misc/batchlark/README.md).
 
 ### `app-misc/flashlark`
 
@@ -146,6 +148,8 @@ emerge -pv app-misc/flashlark::gentoo-custom
 ```
 
 If Portage requests acceptance of an unstable keyword, review the proposed package-specific keyword changes before proceeding. Batchlark and Flashlark can be installed individually or together.
+
+Batchlark's `frost` and `kvantum` USE flags are default-off. `frost` activates the installed Frost theme only in Batchlark and pulls in `x11-themes/frost-theme[kvantum]`. `kvantum` selects the enhanced Kvantum blur-owner capability without installing Frost. Enabling both provides local Frost activation and enhanced blur support; leaving both disabled adds neither dependency. Configure them per package in `/etc/portage/package.use` if needed.
 
 Install Batchlark:
 
